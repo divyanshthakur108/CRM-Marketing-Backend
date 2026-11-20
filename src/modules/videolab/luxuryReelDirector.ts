@@ -12,6 +12,7 @@ import {
   StoryboardPlan,
 } from './creativeDirectorProfiles.js';
 import { ReelQualityAuditor, ReelQualityAuditReport } from './reelQualityAuditor.js';
+import { mockAudioEngine } from '../mockAiGen/mockAudioEngine.js';
 
 /**
  * Reusable Luxury Design Tokens for Real Estate Vertical Motion Video (1080x1920)
@@ -64,6 +65,8 @@ export interface LuxuryReelShotInput {
   featureDetail?: string;
   cameraPerspective?: string;
   isWideLandscape?: boolean;
+  provenance?: 'real' | 'enhanced real' | 'AI-generated';
+  durationSeconds?: number;
 }
 
 export interface LuxuryReelProjectInfo {
@@ -76,7 +79,16 @@ export interface LuxuryReelProjectInfo {
   developerName?: string;
   variationStyle?: 'CINEMATIC_SHOWCASE' | 'LUXURY_PRESENTATION' | 'MODERN_PROMO_AD';
   contactCta?: string;
+  contactPhone?: string;
+  bhk?: number;
+  carpetSqFt?: number;
+  priceDisplay?: string;
   audioFilePath?: string;
+  musicFilePath?: string;
+  assSubtitlePath?: string;
+  clientLogoPath?: string;
+  clientLogoBuffer?: Buffer;
+  speechWindows?: Array<{ startSeconds: number; endSeconds: number }>;
 }
 
 export class LuxuryReelDirector {
@@ -201,94 +213,60 @@ export class LuxuryReelDirector {
    * Lower third starts at Y = 1330px and ends at Y = 1482px.
    * Strictly stays clear of the 380px bottom safe zone (Y >= 1540px danger line).
    */
+  /**
+   * Generates a clean, transparent PNG/SVG vector overlay for content frames.
+   *
+   * COMPLIANCE & SAFETY RULES:
+   * - ZERO internal director/prompt metadata drawn into the video.
+   * - NO dark bottom bar with titles/details/room tags.
+   * - Top-Right: constant client logo (~220px wide, safe zone Y >= 250px, X >= 796px).
+   * - For AI-generated shots ONLY: ONE small, subtle "Illustrative" badge (top-left).
+   * - Captions are handled exclusively by animated ASS subtitles in the lower-middle safe zone.
+   */
   public static generateOverlaySvg(
     shot: LuxuryReelShotInput,
     project: LuxuryReelProjectInfo,
     shotIndex: number,
     totalShots: number,
-    profileType: CreativeProfileType = 'LUXURY_EDITORIAL'
+    profileType: CreativeProfileType = 'LUXURY_EDITORIAL',
+    logoBase64?: string
   ): string {
     const profile = CREATIVE_PROFILES[profileType];
-    const room = (shot.roomName || 'Residence').toUpperCase();
-    const eyebrow = this.escapeXml(shot.cameraPerspective || `${room} EXPERIENCE`);
-    const title = this.escapeXml(shot.featureTitle || `${shot.roomName} Residence`);
-    const detail = this.escapeXml(
-      shot.featureDetail || 'Curated Interiors · Architectural Proportions & Finishes'
-    );
-    const projName = this.escapeXml((project.projectName || 'RS Heritage').toUpperCase());
-    const legalLine = this.escapeXml(
-      [
-        project.city ? `${project.city}` : '',
-        project.reraNumber ? `RERA Approved: ${project.reraNumber}` : 'Verified Project Specification',
-        'Actual Photography',
-      ]
-        .filter(Boolean)
-        .join('   •   ')
-    );
+    const isAiGenerated = shot.provenance === 'AI-generated';
+
+    // Top-left small badge for AI-generated shots ONLY. Real/enhanced real gets ZERO badge.
+    const illustrativeBadge = isAiGenerated
+      ? `
+        <g transform="translate(64, 250)">
+          <rect width="112" height="32" rx="6" fill="#0B0F17B3" stroke="#FFFFFF26" stroke-width="1" />
+          <text x="56" y="21" font-family='system-ui, -apple-system, sans-serif' font-size="12" font-weight="600" fill="#E2E8F0" text-anchor="middle" letter-spacing="0.5">
+            Illustrative
+          </text>
+        </g>
+      `
+      : '';
+
+    // Top-right client logo lockup: 220px wide, safe zone Y >= 250px, X >= 796px (1080 - 220 - 64)
+    // If logoBase64 is provided, embed real client PNG; otherwise render clean vector brand pill
+    const logoElement = logoBase64
+      ? `
+        <g transform="translate(796, 250)">
+          <image href="data:image/png;base64,${logoBase64}" width="220" height="60" preserveAspectRatio="xMaxYMid meet" />
+        </g>
+      `
+      : `
+        <g transform="translate(796, 250)">
+          <rect width="220" height="42" rx="21" fill="#0B0F17B3" stroke="${profile.palette.accentPrimary}" stroke-width="1.2" />
+          <circle cx="21" cy="21" r="12" fill="${profile.palette.accentPrimary}" />
+          <text x="21" y="26" font-family='Playfair Display, Georgia, serif' font-size="13" font-weight="900" fill="#0F172A" text-anchor="middle">${(project.projectName || 'P')[0].toUpperCase()}</text>
+          <text x="42" y="26" font-family='system-ui, -apple-system, sans-serif' font-size="12" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">${this.escapeXml(project.projectName.toUpperCase().slice(0, 16))}</text>
+        </g>
+      `;
 
     return this.sanitizeXmlEntities(`
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <!-- Smooth non-banding progressive vignette scrim -->
-          <linearGradient id="editorialVignette" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" style="stop-color:#0B0F17;stop-opacity:0.65" />
-            <stop offset="16%" style="stop-color:#0B0F17;stop-opacity:0.0" />
-            <stop offset="60%" style="stop-color:#0B0F17;stop-opacity:0.0" />
-            <stop offset="76%" style="stop-color:#0B0F17;stop-opacity:0.60" />
-            <stop offset="100%" style="stop-color:#0B0F17;stop-opacity:0.96" />
-          </linearGradient>
-
-          <filter id="subtleGlow" x="-10%" y="-10%" width="120%" height="120%">
-            <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.85" />
-          </filter>
-        </defs>
-
-        <!-- Progressive Background Gradient Scrim -->
-        <rect width="1080" height="1920" fill="url(#editorialVignette)" />
-
-        <!-- TOP BAR: Safe Zone Y = 195 (Strictly below the 180px notch/status bar safe zone) -->
-        <g transform="translate(64, 195)">
-          <!-- Left: Minimalist Brand Identification -->
-          <rect width="360" height="38" rx="6" fill="#0B0F17B3" stroke="${profile.palette.cardBorder}" stroke-width="1" />
-          <circle cx="18" cy="19" r="4" fill="${profile.palette.accentPrimary}" />
-          <text x="32" y="24" font-family='${profile.typography.fontBody}' font-size="12" font-weight="700" fill="#FFFFFF" letter-spacing="1.5">
-            ${projName.slice(0, 26)}
-          </text>
-        </g>
-
-        <!-- Top Right: Shot Counter & Verification Tag -->
-        <g transform="translate(736, 195)">
-          <rect width="280" height="38" rx="6" fill="#0B0F17B3" stroke="#FFFFFF20" stroke-width="1" />
-          <text x="140" y="24" font-family='${profile.typography.fontBody}' font-size="11" font-weight="600" fill="${profile.palette.accentPrimary}" text-anchor="middle" letter-spacing="1.2">
-            FEATURE ${shotIndex + 1} OF ${totalShots}  •  ACTUAL PHOTO
-          </text>
-        </g>
-
-        <!-- LOWER THIRD EDITORIAL SECTION: Safe Zone (Ends at Y = 1482px to protect 380px platform zone) -->
-        <g transform="translate(64, 1330)" filter="url(#subtleGlow)">
-          <!-- Eyebrow Tag -->
-          <text x="0" y="24" font-family='${profile.typography.fontBody}' font-size="${profile.typography.eyebrowSize}" font-weight="700" fill="${profile.palette.accentPrimary}" letter-spacing="${profile.typography.letterSpacingEyebrow}">
-            ${eyebrow.slice(0, 48)}
-          </text>
-
-          <!-- Primary Luxury Title -->
-          <text x="0" y="72" font-family='${profile.typography.fontTitle}' font-size="${profile.typography.titleSize}" font-weight="600" fill="${profile.palette.textPrimary}" letter-spacing="${profile.typography.letterSpacingTitle}">
-            ${title.slice(0, 44)}
-          </text>
-
-          <!-- Secondary Specification Detail -->
-          <text x="0" y="108" font-family='${profile.typography.fontBody}' font-size="${profile.typography.subtitleSize}" font-weight="400" fill="${profile.palette.textSecondary}" letter-spacing="0.3">
-            ${detail.slice(0, 64)}
-          </text>
-
-          <!-- Accent Divider -->
-          <line x1="0" y1="126" x2="160" y2="126" stroke="${profile.palette.accentPrimary}" stroke-width="1.5" stroke-opacity="0.75" />
-
-          <!-- Platform Safe Compliance Tag (Y = 1482px, completely clear of bottom 380px safe zone) -->
-          <text x="0" y="152" font-family='${profile.typography.fontBody}' font-size="${profile.typography.complianceSize}" font-weight="500" fill="${profile.palette.textMuted}" letter-spacing="0.8">
-            ${legalLine}
-          </text>
-        </g>
+        ${illustrativeBadge}
+        ${logoElement}
       </svg>
     `.trim());
   }
@@ -332,22 +310,143 @@ export class LuxuryReelDirector {
   }
 
   /**
+   * Visual Quality Gate:
+   * - Rejects near-uniform flat textures (asphalt, plain gray pavement, plain white plaster, RGB stdev < 18).
+   * - Rejects extreme blur or low detail.
+   * - Rejects UI screenshots (listing portals, web screenshots with buttons/cards).
+   */
+  public static async validateShotVisualQuality(buffer: Buffer): Promise<{
+    passed: boolean;
+    reason?: string;
+  }> {
+    const stats = await sharp(buffer).stats();
+    const stdevs = stats.channels.slice(0, 3).map((c) => c.stdev);
+
+    // Gate A: Uniform color / low variance check (flat gray, asphalt, plain white wall)
+    const isFlat = stdevs.every((s) => s < 18);
+    if (isFlat) {
+      return {
+        passed: false,
+        reason: `Flat texture rejected: RGB standard deviations [${stdevs.map((s) => s.toFixed(1)).join(', ')}] are all below 18.`,
+      };
+    }
+
+    // Gate B: Monochrome / Logo graphic check (real property photography always has color variation)
+    const means = stats.channels.slice(0, 3).map((c) => c.mean);
+    const meanDiff = Math.max(...means) - Math.min(...means);
+    const stdevDiff = Math.max(...stdevs) - Math.min(...stdevs);
+    if (meanDiff < 1.5 && stdevDiff < 1.5) {
+      return {
+        passed: false,
+        reason: `Monochrome graphic / logo rejected: image has zero color variation across channels (mean diff ${meanDiff.toFixed(1)}, stdev diff ${stdevDiff.toFixed(1)}).`,
+      };
+    }
+
+    if (meanDiff < 3.0 && stdevs.every((s) => s < 25)) {
+      return {
+        passed: false,
+        reason: `Near-monochrome low-detail texture rejected (RGB mean diff ${meanDiff.toFixed(1)}, stdev ${stdevs[0].toFixed(1)}).`,
+      };
+    }
+
+    // Gate C: UI screenshot & graphic detection (listing portals, web screenshots with buttons/cards)
+    if (means.every((m) => m > 225) && stdevs.some((s) => s > 40)) {
+      return {
+        passed: false,
+        reason: `UI screenshot rejected: image exhibits dominant web browser white background (RGB mean > 225) with card/button contrast.`,
+      };
+    }
+
+    // Gate D: Standalone logo / graphic rejection (must be photography, not transparent or isolated logos)
+    if (stats.channels.length === 4 && stats.isOpaque === false) {
+      return {
+        passed: false,
+        reason: `Graphic/logo asset rejected: image contains transparent background; only real photography/renders allowed as footage.`,
+      };
+    }
+
+    return { passed: true };
+  }
+
+  /**
    * Generates a world-class luxury closing End Card (1080x1920).
-   * Polished identity seal, typography, RERA verification, and private appointment call-to-action.
+   * - Client logo centered, max 480px wide (never cropped!)
+   * - Verified facts ONLY if present in approved property JSON: BHK, Area, RERA, Price, Contact Phone
+   * - Zero internal CRM or director text
    */
   public static async renderEndCard(
     project: LuxuryReelProjectInfo,
     outputPath: string,
-    profileType: CreativeProfileType = 'LUXURY_EDITORIAL'
+    profileType: CreativeProfileType = 'LUXURY_EDITORIAL',
+    logoPngBuffer?: Buffer
   ): Promise<void> {
     const profile = CREATIVE_PROFILES[profileType];
-    const projName = this.escapeXml(project.projectName || 'RS Heritage');
-    const city = this.escapeXml((project.city || 'Chandigarh').toUpperCase());
-    const rera = this.escapeXml(
-      project.reraNumber ? `RERA Approved · ${project.reraNumber}` : 'Verified Real Estate Project'
-    );
-    const cta = this.escapeXml((project.contactCta || profile.endCard.ctaDefault).toUpperCase());
-    const monogram = this.escapeXml(projName.slice(0, 2).toUpperCase());
+    const projName = this.escapeXml(project.projectName || 'Luxury Residence');
+    const city = this.escapeXml((project.city || '').toUpperCase());
+
+    // Verified facts ONLY IF provided in project JSON
+    const facts: string[] = [];
+    if (project.bhk) facts.push(`${project.bhk} BHK Luxury Residences`);
+    if (project.carpetSqFt) facts.push(`${project.carpetSqFt} Sq.Ft. Carpet`);
+    if (project.priceDisplay) facts.push(project.priceDisplay);
+
+    const reraLine = project.reraNumber
+      ? `RERA Approved · ${this.escapeXml(project.reraNumber)}`
+      : '';
+
+    const ctaText = this.escapeXml((project.contactCta || 'Private Previews by Appointment').toUpperCase());
+    const phoneText = project.contactPhone ? `Call: ${this.escapeXml(project.contactPhone)}` : '';
+
+    // Prepare centered client logo (max 480px width, preserving aspect ratio, never cropped!)
+    let logoSvgElement = '';
+    if (logoPngBuffer) {
+      const logoResized = await sharp(logoPngBuffer)
+        .resize(480, 180, { fit: 'inside', withoutEnlargement: true })
+        .png()
+        .toBuffer();
+      const meta = await sharp(logoResized).metadata();
+      const w = meta.width || 480;
+      const h = meta.height || 160;
+      const x = Math.round((1080 - w) / 2);
+      const base64 = logoResized.toString('base64');
+      logoSvgElement = `<image href="data:image/png;base64,${base64}" x="${x}" y="360" width="${w}" height="${h}" />`;
+    } else {
+      logoSvgElement = `
+        <g transform="translate(540, 460)">
+          <circle cx="0" cy="0" r="64" fill="none" stroke="${profile.palette.accentPrimary}" stroke-width="2" />
+          <circle cx="0" cy="0" r="54" fill="#0B0F17" />
+          <text x="0" y="14" font-family='Playfair Display, Georgia, serif' font-size="42" font-weight="900" fill="${profile.palette.accentPrimary}" text-anchor="middle">
+            ${(project.projectName || 'R')[0].toUpperCase()}
+          </text>
+        </g>
+      `;
+    }
+
+    const factsBlock = facts.length > 0
+      ? `
+        <g transform="translate(540, 890)">
+          <text x="0" y="0" font-family='${profile.typography.fontBody}' font-size="18" font-weight="600" fill="#E2E8F0" text-anchor="middle" letter-spacing="1.2">
+            ${this.escapeXml(facts.join('   •   '))}
+          </text>
+        </g>
+      `
+      : '';
+
+    const reraBlock = reraLine
+      ? `
+        <text x="0" y="68" font-family='${profile.typography.fontBody}' font-size="13" font-weight="500" fill="#94A3B8" text-anchor="middle" letter-spacing="1.0">
+          ${reraLine}
+        </text>
+      `
+      : '';
+
+    const phoneBlock = phoneText
+      ? `
+        <text x="0" y="102" font-family='${profile.typography.fontBody}' font-size="16" font-weight="700" fill="${profile.palette.accentPrimary}" text-anchor="middle" letter-spacing="1.5">
+          ${phoneText}
+        </text>
+      `
+      : '';
 
     const endCardSvg = this.sanitizeXmlEntities(`
       <svg width="1080" height="1920" viewBox="0 0 1080 1920" xmlns="http://www.w3.org/2000/svg">
@@ -357,74 +456,40 @@ export class LuxuryReelDirector {
             <stop offset="70%" style="stop-color:#0B0F17;stop-opacity:1" />
             <stop offset="100%" style="stop-color:#05070B;stop-opacity:1" />
           </radialGradient>
-
-          <linearGradient id="goldGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" style="stop-color:${profile.palette.accentSecondary}" />
-            <stop offset="50%" style="stop-color:${profile.palette.accentPrimary}" />
-            <stop offset="100%" style="stop-color:#AA8022" />
-          </linearGradient>
         </defs>
 
-        <!-- Deep Slate Architectural Canvas -->
         <rect width="1080" height="1920" fill="url(#centerLight)" />
 
-        <!-- Outer Border Frame -->
-        <rect x="54" y="90" width="972" height="1740" rx="16" fill="none" stroke="${profile.palette.accentPrimary}" stroke-width="1" stroke-opacity="0.25" />
+        <!-- Outer Double Gold Border Frame -->
+        <rect x="54" y="90" width="972" height="1740" rx="16" fill="none" stroke="${profile.palette.accentPrimary}" stroke-width="1" stroke-opacity="0.30" />
+        <rect x="64" y="100" width="952" height="1720" rx="12" fill="none" stroke="${profile.palette.accentPrimary}" stroke-width="0.5" stroke-opacity="0.15" />
 
-        <!-- Symmetrical Crest / Monogram -->
-        <g transform="translate(540, 680)">
-          <!-- Outer Diamond -->
-          <polygon points="0,-72 72,0 0,72 -72,0" fill="none" stroke="url(#goldGradient)" stroke-width="2" stroke-opacity="0.9" />
-          <circle cx="0" cy="0" r="46" fill="#0B0F17E6" stroke="${profile.palette.accentPrimary}" stroke-width="1" stroke-opacity="0.5" />
-          <!-- Monogram text -->
-          <text x="0" y="11" font-family='${profile.typography.fontTitle}' font-size="28" font-weight="700" fill="url(#goldGradient)" text-anchor="middle" letter-spacing="2">
-            ${monogram}
-          </text>
-        </g>
+        ${logoSvgElement}
 
-        <!-- Project Title & Classification -->
-        <g transform="translate(540, 890)">
-          <!-- Eyebrow -->
-          <text x="0" y="0" font-family='${profile.typography.fontBody}' font-size="14" font-weight="700" fill="${profile.palette.accentPrimary}" text-anchor="middle" letter-spacing="4.5">
-            ${profile.endCard.badgeLabel}
-          </text>
-
-          <!-- Main Title -->
-          <text x="0" y="60" font-family='${profile.typography.fontTitle}' font-size="52" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="2.0">
+        <!-- Project Title & Location -->
+        <g transform="translate(540, 720)">
+          <text x="0" y="0" font-family='${profile.typography.fontTitle}' font-size="54" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="2.0">
             ${projName}
           </text>
-
-          <!-- Location -->
-          <text x="0" y="104" font-family='${profile.typography.fontBody}' font-size="18" font-weight="500" fill="#E2E8F0" text-anchor="middle" letter-spacing="3.0">
-            ${city}
-          </text>
-
-          <!-- Dividing Bar -->
-          <line x1="-90" y1="135" x2="90" y2="135" stroke="url(#goldGradient)" stroke-width="1.5" stroke-opacity="0.8" />
+          ${city ? `<text x="0" y="52" font-family='${profile.typography.fontBody}' font-size="18" font-weight="600" fill="${profile.palette.accentPrimary}" text-anchor="middle" letter-spacing="3.0">${city}</text>` : ''}
+          <line x1="-120" y1="88" x2="120" y2="88" stroke="${profile.palette.accentPrimary}" stroke-width="1.5" stroke-opacity="0.7" />
         </g>
 
-        <!-- Call to Action Box & RERA Credentials -->
-        <g transform="translate(540, 1170)">
-          <rect x="-240" y="-28" width="480" height="56" rx="8" fill="#161F30B3" stroke="${profile.palette.accentPrimary}" stroke-width="1.5" stroke-opacity="0.6" />
-          <text x="0" y="7" font-family='${profile.typography.fontBody}' font-size="15" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="2.0">
-            ${cta}
-          </text>
+        ${factsBlock}
 
-          <!-- RERA Badge -->
-          <text x="0" y="72" font-family='${profile.typography.fontBody}' font-size="13" font-weight="500" fill="#94A3B8" text-anchor="middle" letter-spacing="1.2">
-            ${rera}
+        <!-- Call to Action Box & Verified Credentials -->
+        <g transform="translate(540, 1180)">
+          <rect x="-240" y="-30" width="480" height="60" rx="8" fill="#161F30E6" stroke="${profile.palette.accentPrimary}" stroke-width="1.5" stroke-opacity="0.8" />
+          <text x="0" y="8" font-family='${profile.typography.fontBody}' font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="2.0">
+            ${ctaText}
           </text>
-
-          <text x="0" y="102" font-family='${profile.typography.fontBody}' font-size="12" font-weight="400" fill="#64748B" text-anchor="middle" letter-spacing="0.8">
-            RealCRM Verified Portfolio Asset  •  All Rights Reserved
-          </text>
+          ${phoneBlock}
+          ${reraBlock}
         </g>
       </svg>
     `.trim());
 
-    await sharp(Buffer.from(endCardSvg))
-      .jpeg({ quality: 95 })
-      .toFile(outputPath);
+    await sharp(Buffer.from(endCardSvg)).jpeg({ quality: 95 }).toFile(outputPath);
   }
 
   /**
@@ -468,7 +533,44 @@ export class LuxuryReelDirector {
     const profile = CREATIVE_PROFILES[profileType];
     const fps = LUXURY_DESIGN_TOKENS.canvas.fps;
 
-    // Step 1: Generate structured Storyboard Plan
+    // Step 0: Quality Gate & Validation
+    const validShots: LuxuryReelShotInput[] = [];
+    const rejectedShots: Array<{ index: number; reason: string }> = [];
+
+    for (let i = 0; i < shots.length; i++) {
+      const qCheck = await this.validateShotVisualQuality(shots[i].sourceBuffer);
+      if (qCheck.passed) {
+        validShots.push(shots[i]);
+      } else {
+        logger.warn({ shotIndex: i, reason: qCheck.reason }, 'Visual quality gate rejected shot');
+        rejectedShots.push({ index: i, reason: qCheck.reason || 'Failed visual quality' });
+      }
+    }
+
+    if (validShots.length === 0) {
+      throw new Error(`Scene-level visual error: all ${shots.length} shots failed quality gating: ${rejectedShots.map(r => r.reason).join('; ')}`);
+    }
+
+    // Prepare client logo PNG (constant watermark top-right + end card)
+    let logoBuffer: Buffer | undefined = project.clientLogoBuffer;
+    if (!logoBuffer && project.clientLogoPath && fsSync.existsSync(project.clientLogoPath)) {
+      try {
+        logoBuffer = await fs.readFile(project.clientLogoPath);
+      } catch {
+        // ignore
+      }
+    }
+
+    let logoBase64: string | undefined = undefined;
+    if (logoBuffer) {
+      const smallLogo = await sharp(logoBuffer)
+        .resize(220, 60, { fit: 'inside', withoutEnlargement: true })
+        .png()
+        .toBuffer();
+      logoBase64 = smallLogo.toString('base64');
+    }
+
+    // Step 1: Generate structured Storyboard Plan from valid shots
     const storyboard = CreativeDirector.generateStoryboardPlan({
       profileType,
       project: {
@@ -478,7 +580,7 @@ export class LuxuryReelDirector {
         developerName: project.developerName,
         contactCta: project.contactCta,
       },
-      shots: shots.map((s) => ({
+      shots: validShots.map((s) => ({
         roomName: s.roomName,
         featureTitle: s.featureTitle,
         featureDetail: s.featureDetail,
@@ -491,62 +593,73 @@ export class LuxuryReelDirector {
       await fs.writeFile(storyboardJsonPath, JSON.stringify(storyboard, null, 2), 'utf-8');
     }
 
-    const clipDuration = profile.pacing.shotDurationSeconds;
-    const fadeDuration = profile.pacing.transitionDurationSeconds;
-    const endCardDuration = profile.pacing.endCardDurationSeconds;
-    const totalContentShots = shots.length;
+    // Step 2: Pacing & Timing
+    const totalContentShots = validShots.length;
+    const fadeDuration = 0.35; // 0.35s filmic crossfade
+    const endCardDuration = 2.8;
 
-    // Step 2: Prepare clean background plates AND transparent overlay PNGs
+    // Shot durations: hook shot (shot 0) is 1.0s punchy entrance; content shots 2.2-2.5s
+    const shotDurations: number[] = validShots.map((s, idx) => {
+      if (s.durationSeconds && s.durationSeconds > 0) return s.durationSeconds;
+      if (idx === 0) return 1.0;
+      return profile.pacing.shotDurationSeconds || 2.4;
+    });
+
+    // Total video duration: sum(shotDurations) + endCardDuration - (totalContentShots * fadeDuration)
+    const sumShotDurations = shotDurations.reduce((a, b) => a + b, 0);
+    const totalVideoDuration = Number(
+      (sumShotDurations + endCardDuration - totalContentShots * fadeDuration).toFixed(3)
+    );
+
+    // Step 3: Prepare clean background plates AND transparent overlay PNGs
     const cleanFrameFiles: string[] = [];
     const overlayFiles: string[] = [];
 
     for (let i = 0; i < totalContentShots; i++) {
       const cleanPath = path.join(scratchDir, `base_clean_${i}.jpg`);
-      await this.prepareCleanBaseVisual(shots[i].sourceBuffer, cleanPath);
+      await this.prepareCleanBaseVisual(validShots[i].sourceBuffer, cleanPath);
       cleanFrameFiles.push(cleanPath);
 
-      // Create vector overlay PNG
-      const overlaySvg = this.generateOverlaySvg(shots[i], project, i, totalContentShots, profileType);
+      // Create vector overlay PNG with constant client logo & subtle illustrative badge for AI shots
+      const overlaySvg = this.generateOverlaySvg(validShots[i], project, i, totalContentShots, profileType, logoBase64);
       const overlayPath = path.join(scratchDir, `overlay_${i}.png`);
       await sharp(Buffer.from(overlaySvg)).png().toFile(overlayPath);
       overlayFiles.push(overlayPath);
     }
 
-    // Step 3: Render luxury end card
+    // Step 4: Render luxury end card (centered client logo, verified facts ONLY)
     const endCardPath = path.join(scratchDir, `editorial_endcard.jpg`);
-    await this.renderEndCard(project, endCardPath, profileType);
+    await this.renderEndCard(project, endCardPath, profileType, logoBuffer);
 
-    const totalDuration = Math.round(
-      totalContentShots * clipDuration + endCardDuration - totalContentShots * fadeDuration
-    );
-
-    // Step 4: Build FFmpeg filter complex
-    // Inputs:
-    // 0..N-1: Clean base plates
-    // N..2N-1: Overlay PNGs
-    // 2N: End Card
+    // Step 5: Build FFmpeg filter complex
     const inputArgs: string[] = [];
     const filterParts: string[] = [];
 
     // Base images
     for (let i = 0; i < totalContentShots; i++) {
-      const durationForClip = clipDuration + fadeDuration + 0.3;
-      inputArgs.push('-loop', '1', '-t', String(durationForClip), '-i', cleanFrameFiles[i]);
+      const dur = shotDurations[i] + fadeDuration + 0.3;
+      inputArgs.push('-loop', '1', '-t', String(dur.toFixed(2)), '-i', cleanFrameFiles[i]);
     }
 
     // Overlay images
     for (let i = 0; i < totalContentShots; i++) {
-      const durationForClip = clipDuration + fadeDuration + 0.3;
-      inputArgs.push('-loop', '1', '-t', String(durationForClip), '-i', overlayFiles[i]);
+      const dur = shotDurations[i] + fadeDuration + 0.3;
+      inputArgs.push('-loop', '1', '-t', String(dur.toFixed(2)), '-i', overlayFiles[i]);
     }
 
     // End card image
     const endCardIdx = totalContentShots * 2;
-    inputArgs.push('-loop', '1', '-t', String(endCardDuration + 0.5), '-i', endCardPath);
+    inputArgs.push('-loop', '1', '-t', String((endCardDuration + 0.5).toFixed(2)), '-i', endCardPath);
 
-    // Zoompan on clean background, then composite vector overlay on top
+    // Color grade: warm natural grading unless MONOCHROME_EDITORIAL
+    const colorGrade = (project.variationStyle as any) === 'MONOCHROME_EDITORIAL'
+      ? 'hue=s=0'
+      : 'eq=contrast=1.06:saturation=1.08:brightness=0.01';
+
+    // Zoompan on clean background with warm grading, then composite vector overlay on top
     for (let i = 0; i < totalContentShots; i++) {
-      const frames = Math.ceil((clipDuration + fadeDuration + 0.3) * fps);
+      const dur = shotDurations[i];
+      const frames = Math.ceil((dur + fadeDuration + 0.3) * fps);
       let zp: string;
       if (i % 3 === 0) {
         // Slow cinematic push-in (1.00 -> 1.045)
@@ -561,7 +674,7 @@ export class LuxuryReelDirector {
 
       const overlayInputIdx = totalContentShots + i;
       filterParts.push(
-        `[${i}:v]scale=1080:1920,${zp}[zp${i}]`,
+        `[${i}:v]scale=1080:1920,${colorGrade},${zp}[zp${i}]`,
         `[${overlayInputIdx}:v]scale=1080:1920[ov${i}]`,
         `[zp${i}][ov${i}]overlay=0:0[scene${i}]`
       );
@@ -578,51 +691,84 @@ export class LuxuryReelDirector {
     let runningOffset = 0;
 
     for (let i = 1; i < totalScenes; i++) {
-      runningOffset += clipDuration - fadeDuration;
-      const outLabel = i === totalScenes - 1 ? '[vout]' : `[vx${i}]`;
-      const trans = profile.pacing.transitionType === 'wipeleft' ? 'wipeleft' : 'fade';
+      const prevDuration = i === 1 ? shotDurations[0] : shotDurations[i - 1];
+      runningOffset += prevDuration - fadeDuration;
+      const outLabel = i === totalScenes - 1 ? '[vtransitions]' : `[vx${i}]`;
+      const trans = 'fade';
       filterParts.push(
         `${lastLabel}[scene${i}]xfade=transition=${trans}:duration=${fadeDuration}:offset=${runningOffset.toFixed(2)}${outLabel}`
       );
       lastLabel = outLabel;
     }
 
-    // Audio Bed: Procedural ambient drone pad or custom licensed file
-    let audioFilter = `aevalsrc=sin(220*2*PI*t)*0.04+sin(330*2*PI*t)*0.03+sin(440*2*PI*t)*0.02:s=48000:d=${totalDuration}[asrc];[asrc]lowpass=f=750,afade=t=in:d=1.0,afade=t=out:st=${Math.max(0, totalDuration - 1.5).toFixed(2)}:d=1.5[aout]`;
-    let audioMap = '[aout]';
-    const hasAudioFile = project.audioFilePath && fsSync.existsSync(project.audioFilePath);
-
-    if (hasAudioFile) {
-      inputArgs.push('-i', project.audioFilePath!);
-      const audioInputIdx = endCardIdx + 1;
-      audioFilter = `[${audioInputIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.35,afade=t=in:d=1.0,afade=t=out:st=${Math.max(0, totalDuration - 1.5).toFixed(2)}:d=1.5[aout]`;
+    // Burn animated ASS subtitles if provided
+    if (project.assSubtitlePath && fsSync.existsSync(project.assSubtitlePath)) {
+      const fontsDir = path.resolve('assets/fonts').replace(/\\/g, '/').replace(':', '\\:');
+      const escapedAss = project.assSubtitlePath.replace(/\\/g, '/').replace(':', '\\:');
+      filterParts.push(`[vtransitions]ass='${escapedAss}':fontsdir='${fontsDir}'[vout]`);
+    } else {
+      filterParts.push(`[vtransitions]copy[vout]`);
     }
 
-    filterParts.push(audioFilter);
-    const filterComplex = filterParts.join(';');
+    // Audio mixing & broadcast mastering
+    let nextAudioInputIdx = endCardIdx + 1;
+    let voiceIdx: number | null = null;
+    let musicIdx: number | null = null;
+
+    if (project.audioFilePath && fsSync.existsSync(project.audioFilePath)) {
+      inputArgs.push('-i', project.audioFilePath);
+      voiceIdx = nextAudioInputIdx++;
+    }
+
+    if (project.musicFilePath && fsSync.existsSync(project.musicFilePath)) {
+      inputArgs.push('-i', project.musicFilePath);
+      musicIdx = nextAudioInputIdx++;
+    }
+
+    if (voiceIdx !== null && musicIdx !== null) {
+      filterParts.push(
+        `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo[vnorm]`,
+        `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.08,afade=t=in:d=0.8,afade=t=out:st=${Math.max(0, totalVideoDuration - 1.5).toFixed(2)}:d=1.5[mnorm]`,
+        `[vnorm][mnorm]amix=inputs=2:duration=first:dropout_transition=2[amixed]`,
+        `[amixed]loudnorm=I=-14:TP=-1.8:LRA=7,alimiter=level=0:limit=0.81,apad=whole_dur=${totalVideoDuration},atrim=0:${totalVideoDuration}[aout]`
+      );
+    } else if (voiceIdx !== null) {
+      filterParts.push(
+        `[${voiceIdx}:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.8:LRA=7,alimiter=level=0:limit=0.81,apad=whole_dur=${totalVideoDuration},atrim=0:${totalVideoDuration}[aout]`
+      );
+    } else if (musicIdx !== null) {
+      filterParts.push(
+        `[${musicIdx}:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.8:LRA=7,alimiter=level=0:limit=0.81,apad=whole_dur=${totalVideoDuration},atrim=0:${totalVideoDuration}[aout]`
+      );
+    } else {
+      filterParts.push(
+        `aevalsrc=0:s=48000:d=${totalVideoDuration}[asilence]`,
+        `[asilence]aformat=channel_layouts=stereo[aout]`
+      );
+    }
 
     const ffmpegBinary = this.resolveFfmpegBinary();
     const ffmpegArgs = [
       ...inputArgs,
-      '-filter_complex', filterComplex,
+      '-filter_complex', filterParts.join(';'),
       '-map', '[vout]',
-      '-map', audioMap,
+      '-map', '[aout]',
       '-c:v', 'libx264',
       '-preset', 'fast',
       '-crf', '21',
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac',
-      '-b:a', '160k',
+      '-b:a', '192k',
       '-ar', '48000',
       '-ac', '2',
       '-threads', '0',
-      '-t', String(totalDuration),
+      '-t', String(totalVideoDuration),
       '-r', String(fps),
       '-y',
       outputFilePath,
     ];
 
-    logger.info({ totalDuration, totalScenes, profile: profileType }, 'Rendering Luxury Editorial Reel with Decoupled Typography');
+    logger.info({ totalDuration: totalVideoDuration, totalScenes, profile: profileType }, 'Rendering Luxury Editorial Reel with Decoupled Typography & Mastered Audio');
 
     await new Promise<void>((resolve, reject) => {
       const proc = spawnMediaTool(ffmpegBinary, ffmpegArgs);
@@ -649,13 +795,24 @@ export class LuxuryReelDirector {
       pProc.on('error', () => resolve());
     });
 
+    // Run automated Audio QA gate verification
+    const audioQa = await mockAudioEngine.verifyAudioQaGates({
+      audioPath: outputFilePath,
+      expectedVideoDuration: totalVideoDuration,
+      speechWindows: project.speechWindows,
+    });
+    if (!audioQa.passed) {
+      logger.error({ failureReasons: audioQa.failureReasons }, 'Audio QA Gate failed on rendered reel');
+      throw new Error(`Audio QA Gate Failed: ${audioQa.failureReasons.join('; ')}`);
+    }
+
     // Run automated QA audit & compute 7-dimension quality scores
     const visualChecks = ReelQualityAuditor.auditStoryboardSafeZones(storyboard);
     const allPassed = visualChecks.every((c) => c.passed);
     const scores = ReelQualityAuditor.computeQualityScores({
       storyboard,
       hasAudio: true,
-      renderDurationSec: totalDuration,
+      renderDurationSec: totalVideoDuration,
       fileSizeMb: 3.5,
       fps,
     });
@@ -664,7 +821,7 @@ export class LuxuryReelDirector {
       timestamp: new Date().toISOString(),
       projectName: project.projectName,
       profile: profileType,
-      reelDuration: totalDuration,
+      reelDuration: totalVideoDuration,
       totalScenes,
       checks: visualChecks,
       scores,
@@ -673,7 +830,7 @@ export class LuxuryReelDirector {
     };
 
     return {
-      duration: totalDuration,
+      duration: totalVideoDuration,
       totalShots: totalContentShots,
       outputFilePath,
       posterFilePath,

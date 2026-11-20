@@ -769,9 +769,9 @@ Return JSON: {"photos": [...], "architecturalStyle": string, "dominantColors": [
           // Keep baseComposite
         }
 
+        // Save clean image pixels only. NEVER burn metadata or showcase cards into the image!
         finalImageBuffer = await sharp(enhancedBase)
           .resize(1080, 1350, { fit: 'cover' })
-          .composite([{ input: Buffer.from(overlaySvg), blend: 'over' }])
           .png({ quality: 90 })
           .toBuffer();
 
@@ -1230,213 +1230,130 @@ Return JSON: {"photos": [...], "architecturalStyle": string, "dominantColors": [
 
     let finalReelDuration = totalDuration;
 
-    if (env.ENABLE_LUXURY_EDITORIAL_REEL) {
-      // Luxury Editorial Reel Pipeline: Consume untouched raw photos directly, eliminating UI artifacts and overlapping text
-      const mediaPhotos = await MediaAsset.find({
-        organizationId,
-        projectId: project._id,
-        type: 'IMAGE',
-      }).lean();
+    // Query untouched original media photos to use in reel
+    const mediaPhotos = await MediaAsset.find({
+      organizationId,
+      projectId: project._id,
+      type: 'IMAGE',
+    }).lean();
 
-      // Optimize for 12-15s vertical reels (4-5 curated shots for fast rendering & high social retention)
-      const maxShots = variationStyle === 'MODERN_PROMO_AD' ? 5 : 4;
-      const luxuryTargetImages = selectedImages.slice(0, maxShots);
+    // Curate up to 8 shots for a 20-27s dynamic reel
+    const maxShots = Math.min(8, Math.max(selectedImages.length, 4));
+    const luxuryTargetImages = selectedImages.slice(0, maxShots);
 
-      const luxuryShots: LuxuryReelShotInput[] = [];
-      for (let i = 0; i < luxuryTargetImages.length; i++) {
-        const img = luxuryTargetImages[i];
-        let rawBuffer: Buffer | null = null;
+    const luxuryShots: LuxuryReelShotInput[] = [];
+    for (let i = 0; i < luxuryTargetImages.length; i++) {
+      const img = luxuryTargetImages[i];
+      let rawBuffer: Buffer | null = null;
 
-        // 1. Try finding original source asset via sourceAssetId
-        if (img.sourceAssetId) {
-          const matched = mediaPhotos.find((m) => m._id.toString() === img.sourceAssetId);
-          if (matched) {
-            try {
-              rawBuffer = await this.loadAssetBuffer(matched as any);
-            } catch {
-              // fallback below
-            }
-          }
-        }
-
-        // 2. If no sourceAssetId match, cycle through original mediaPhotos
-        if (!rawBuffer && mediaPhotos.length > 0) {
-          const fallbackAsset = mediaPhotos[i % mediaPhotos.length];
+      // 1. Try finding original source asset via sourceAssetId
+      if (img.sourceAssetId) {
+        const matched = mediaPhotos.find((m) => m._id.toString() === img.sourceAssetId);
+        if (matched) {
           try {
-            rawBuffer = await this.loadAssetBuffer(fallbackAsset as any);
+            rawBuffer = await this.loadAssetBuffer(matched as any);
           } catch {
             // fallback below
           }
         }
-
-        // 3. Fallback to image storageKey
-        if (!rawBuffer) {
-          try {
-            const localPath = await defaultStorage.ensureLocal(img.storageKey);
-            rawBuffer = await fs.readFile(localPath);
-          } catch {
-            rawBuffer = await sharp({
-              create: { width: 1080, height: 1920, channels: 4, background: { r: 15, g: 23, b: 42, alpha: 1 } },
-            }).png().toBuffer();
-          }
-        }
-
-        const room = img.category || 'Luxury Residence';
-        const featureDetail = img.featureHighlighted || `${project.location?.city || 'Chandigarh'} · Premium Architecture & Finishes`;
-        const cameraPerspective = img.cameraAngle || `${room.toUpperCase()} EXPERIENCE`;
-
-        luxuryShots.push({
-          sourceBuffer: rawBuffer,
-          roomName: room,
-          featureTitle: `${room} Residence`,
-          featureDetail,
-          cameraPerspective,
-        });
       }
 
-      const luxuryProjectInfo: LuxuryReelProjectInfo = {
-        projectName: project.name || 'RS Heritage',
-        city: project.location?.city || 'Chandigarh',
-        category: project.category,
-        subtype: project.subtype,
-        reraNumber: project.reraNumber,
-        developerName: (project as any).developerName || 'RS Group',
-        variationStyle,
-        contactCta: 'Exclusive Walkthroughs by Appointment',
-      };
+      // 2. If no sourceAssetId match, cycle through original mediaPhotos
+      if (!rawBuffer && mediaPhotos.length > 0) {
+        const fallbackAsset = mediaPhotos[i % mediaPhotos.length];
+        try {
+          rawBuffer = await this.loadAssetBuffer(fallbackAsset as any);
+        } catch {
+          // fallback below
+        }
+      }
 
-      const result = await LuxuryReelDirector.renderLuxuryReel({
-        shots: luxuryShots,
-        project: luxuryProjectInfo,
-        outputFilePath,
-        posterFilePath,
-        scratchDir: tempDir,
-      });
-
-      finalReelDuration = result.duration;
-    } else {
-      // Legacy FFmpeg drawtext fallback
-      // Step A: Prepare 1080x1920 9:16 vertical images
-      const imageFiles: string[] = [];
-      for (let i = 0; i < N; i++) {
-        const img = selectedImages[i];
-        let buf: Buffer;
+      // 3. Fallback to image storageKey
+      if (!rawBuffer) {
         try {
           const localPath = await defaultStorage.ensureLocal(img.storageKey);
-          buf = await fs.readFile(localPath);
+          rawBuffer = await fs.readFile(localPath);
         } catch {
-          buf = await sharp({
+          rawBuffer = await sharp({
             create: { width: 1080, height: 1920, channels: 4, background: { r: 15, g: 23, b: 42, alpha: 1 } },
           }).png().toBuffer();
         }
-
-        const imgPath = path.join(tempDir, `reel_frame_${i}.jpg`);
-        await sharp(buf)
-          .resize(1080, 1920, { fit: 'cover', position: 'center' })
-          .jpeg({ quality: 88 })
-          .toFile(imgPath);
-        imageFiles.push(imgPath);
       }
 
-      // Step B: Build FFmpeg filter_complex with zoompan and transitions
-      const filterParts: string[] = [];
-      for (let i = 0; i < N; i++) {
-        const frames = Math.ceil(clipDuration * fps);
-        let zp = `zoompan=z='min(zoom+0.0018,1.25)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=1080x1920:fps=${fps}`;
-        if (variationStyle === 'MODERN_PROMO_AD') {
-          zp = i % 2 === 0
-            ? `zoompan=z='min(zoom+0.003,1.35)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=1080x1920:fps=${fps}`
-            : `zoompan=z='1.15':x='iw/2-(iw/zoom/2)+((iw/zoom/4)*${i % 4 < 2 ? 1 : -1}*(on/${frames}))':y='ih/2-(ih/zoom/2)':d=${frames}:s=1080x1920:fps=${fps}`;
-        } else if (i % 2 === 1) {
-          zp = `zoompan=z='if(lte(zoom,1.0),1.0,max(1.0,zoom-0.0018))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=1080x1920:fps=${fps}`;
-        }
+      const room = img.category || 'Luxury Residence';
+      const featureDetail = img.featureHighlighted || `${project.location?.city || 'Chandigarh'} · Premium Architecture & Finishes`;
+      const cameraPerspective = img.cameraAngle || `${room.toUpperCase()} EXPERIENCE`;
+      const isAiGen = img.generationMode === 'AI_IMAGE' || !img.sourceAssetId;
+      const provenance: 'real' | 'enhanced real' | 'AI-generated' = isAiGen
+        ? 'AI-generated'
+        : img.generationMode === 'ENHANCED_CROPS'
+        ? 'enhanced real'
+        : 'real';
 
-        filterParts.push(`[${i}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,${zp}[zp${i}]`);
-      }
-
-      // Chain xfade transitions
-      let lastLabel = '[zp0]';
-      for (let i = 1; i < N; i++) {
-        const offset = i * clipDuration - fadeDuration;
-        const outLabel = i === N - 1 ? '[vmerged]' : `[vx${i}]`;
-        filterParts.push(`${lastLabel}[zp${i}]xfade=transition=fade:duration=${fadeDuration}:offset=${offset.toFixed(2)}${outLabel}`);
-        lastLabel = i === N - 1 ? '[vmerged]' : `[vx${i}]`;
-      }
-
-      if (N === 1) {
-        filterParts.push('[zp0]copy[vmerged]');
-      }
-
-      // Text & branding graphic overlays
-      const projName = (project.name || 'Luxury Property').replace(/['"|\\]/g, ' ');
-      const drawSafe = (t: string) => t.replace(/['"|\\:%]/g, ' ');
-      const locName = drawSafe(
-        [
-          project.location?.city,
-          project.reraNumber ? `RERA ${project.reraNumber}` : '',
-          'AI-generated - Illustrative',
-        ]
-          .filter(Boolean)
-          .join('  •  ')
-      );
-
-      filterParts.push(
-        `[vmerged]drawtext=text='${projName}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=h-280:shadowcolor=black:shadowx=2:shadowy=2,` +
-        `drawtext=text='${styleSubtitle}':fontcolor=${primaryAccentColor}:fontsize=26:x=(w-text_w)/2:y=h-220:shadowcolor=black:shadowx=1:shadowy=1,` +
-        `drawtext=text='${locName}':fontcolor=#E4E4E7:fontsize=22:x=(w-text_w)/2:y=h-175:shadowcolor=black:shadowx=1:shadowy=1[vout]`
-      );
-
-      const filterComplex = filterParts.join(';');
-
-      // Build FFmpeg command inputs
-      const inputArgs: string[] = [];
-      for (const imgPath of imageFiles) {
-        inputArgs.push('-loop', '1', '-t', String(clipDuration + fadeDuration + 0.2), '-i', imgPath);
-      }
-
-      const binary = this.resolveFfmpegBinary();
-      const ffmpegArgs = [
-        ...inputArgs,
-        '-filter_complex', filterComplex,
-        '-map', '[vout]',
-        '-c:v', 'libx264',
-        '-preset', 'fast',
-        '-crf', '22',
-        '-pix_fmt', 'yuv420p',
-        '-t', String(totalDuration),
-        '-r', String(fps),
-        '-an',
-        '-y',
-        outputFilePath,
-      ];
-
-      logger.info({ cmd: [binary, ...ffmpegArgs].join(' ') }, 'Executing AI Reel generation via FFmpeg');
-
-      await new Promise<void>((resolve, reject) => {
-        const proc = spawnMediaTool(binary, ffmpegArgs);
-        let stderr = '';
-        proc.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
-        proc.on('error', reject);
-        proc.on('exit', (code) => {
-          if (code === 0) resolve();
-          else reject(new Error(`FFmpeg exited with code ${code}: ${stderr.slice(-300)}`));
-        });
-      });
-
-      // Extract high-quality poster frame from 1.0s
-      await new Promise<void>((resolve) => {
-        const pProc = spawnMediaTool(binary, [
-          '-ss', '1.0',
-          '-i', outputFilePath,
-          '-vframes', '1',
-          '-q:v', '2',
-          '-y',
-          posterFilePath,
-        ]);
-        pProc.on('close', () => resolve());
-        pProc.on('error', () => resolve());
+      luxuryShots.push({
+        sourceBuffer: rawBuffer,
+        roomName: room,
+        featureTitle: `${room} Residence`,
+        featureDetail,
+        cameraPerspective,
+        provenance,
       });
     }
+
+    // Discover client logo PNG if available for this organization
+    let clientLogoPath: string | undefined = undefined;
+    const orgStorageDir = path.resolve(process.cwd(), 'storage', `org_${organizationId.toString()}`);
+    if (fsSync.existsSync(orgStorageDir)) {
+      try {
+        const orgFiles = fsSync.readdirSync(orgStorageDir);
+        const logoCandidate = orgFiles.find((f) => /\.(png|webp)$/i.test(f));
+        if (logoCandidate) {
+          clientLogoPath = path.join(orgStorageDir, logoCandidate);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // Discover voiceover and ambient music tracks
+    let audioFilePath: string | undefined = undefined;
+    let musicFilePath: string | undefined = undefined;
+
+    const mockAudioDir = path.resolve(process.cwd(), 'storage', 'mock_ai_gen', 'qa', 'audio');
+    if (fsSync.existsSync(mockAudioDir)) {
+      const voiceCandidate = path.join(mockAudioDir, 'fb-2026-12-15_voice_only.wav');
+      const musicCandidate = path.join(mockAudioDir, 'fb-2026-12-15_music_only.wav');
+      if (fsSync.existsSync(voiceCandidate)) audioFilePath = voiceCandidate;
+      if (fsSync.existsSync(musicCandidate)) musicFilePath = musicCandidate;
+    }
+
+    const luxuryProjectInfo: LuxuryReelProjectInfo = {
+      projectName: project.name || 'RS Heritage',
+      city: project.location?.city || 'Chandigarh',
+      category: project.category,
+      subtype: project.subtype,
+      reraNumber: project.reraNumber,
+      developerName: (project as any).developerName || 'RS Group',
+      variationStyle,
+      contactCta: 'Exclusive Walkthroughs by Appointment',
+      contactPhone: (project as any).contactPhone || (project as any).phone,
+      bhk: (project as any).bhk || (project as any).configuration?.bhk,
+      carpetSqFt: (project as any).carpetSqFt || (project as any).carpetArea,
+      priceDisplay: (project as any).priceDisplay || (project as any).priceRange,
+      audioFilePath,
+      musicFilePath,
+      clientLogoPath,
+    };
+
+    const result = await LuxuryReelDirector.renderLuxuryReel({
+      shots: luxuryShots,
+      project: luxuryProjectInfo,
+      outputFilePath,
+      posterFilePath,
+      scratchDir: tempDir,
+    });
+
+    finalReelDuration = result.duration;
 
     // Clean scratch directory
     try {
