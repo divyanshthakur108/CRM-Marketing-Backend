@@ -97,9 +97,13 @@ export const MockSceneSchema = z.object({
   seconds: z.number(),
   role: z.string(),
   text: z.string(),
+  ttsText: z.string().optional(),
   language: z.string(),
   motion: z.string(),
-  runwayClip: z.boolean().default(false),
+  falClip: z.boolean().optional(),
+  runwayClip: z.boolean().optional(),
+  modelArkClip: z.boolean().optional(),
+  aiAnimationProvider: z.enum(['fal', 'modelark', 'runway', 'none']).optional(),
 });
 
 export const MockCampaignSchema = z.object({

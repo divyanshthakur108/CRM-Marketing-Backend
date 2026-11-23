@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { runFfmpeg } from '../../utils/ffmpeg.js';
 import { logger } from '../../config/logger.js';
 import { mockAiGenStorage } from './mockAiGenStorage.js';
-import { MockCampaign, MockPropertyProject } from './mockPropertySchema.js';
+import { MockCampaign, MockPropertyProject, MockScene } from './mockPropertySchema.js';
 import { mockVoiceoverService } from './mockVoiceoverService.js';
 import { mockAudioEngine } from './mockAudioEngine.js';
 
@@ -36,6 +36,20 @@ export const BANNED_ASSET_PATTERNS = ['56887ee5', '9e98db75'];
 export function isBannedAsset(assetPathOrId?: string): boolean {
   if (!assetPathOrId) return false;
   return BANNED_ASSET_PATTERNS.some((pattern) => assetPathOrId.includes(pattern));
+}
+
+export function resolveFontsDir(): string {
+  const candidates = [
+    path.resolve(process.cwd(), 'assets/fonts'),
+    path.resolve(process.cwd(), 'CRM-Marketing-Backend/assets/fonts'),
+    path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../../../assets/fonts'),
+  ];
+  for (const cand of candidates) {
+    if (fs.existsSync(cand)) {
+      return cand.replace(/\\/g, '/').replace(':', '\\:');
+    }
+  }
+  return candidates[0].replace(/\\/g, '/').replace(':', '\\:');
 }
 
 export class MockAdComposer {
@@ -105,21 +119,21 @@ export class MockAdComposer {
   }): Promise<Buffer> {
     const width = 1080;
     const height = 1920;
-    const headerY = 205; // > 180px safe zone
-    const footerY = 1470; // < 1540px safe zone (1920 - 380)
+    const headerY = 260; // Top safe zone (Reels UI safe: Y >= 250px)
+    const footerY = 1460; // Bottom safe zone (Y = 1350-1480px, > 380px clear from bottom 1920)
 
     const isPresenterLed = options.profile === 'PRESENTER_LED_PREMIUM_AD';
     const isLuxury = options.profile === 'LUXURY_EDITORIAL' || isPresenterLed;
     const primaryFont = isLuxury
-      ? "'Playfair Display', 'Georgia', 'Nirmala UI', 'Mangal', serif"
-      : "'Inter', 'Segoe UI', 'Nirmala UI', 'Mangal', sans-serif";
+      ? "'Playfair Display', 'Georgia', 'Noto Sans Devanagari', 'Nirmala UI', serif"
+      : "'Inter', 'Segoe UI', 'Noto Sans Devanagari', 'Nirmala UI', sans-serif";
 
     const formattedCaption = this.formatEmphasisText(options.sceneText);
     const captionBlock = options.skipCaptionText
       ? ''
       : `
           <!-- Main Scene Caption Text with Gold Emphasis -->
-          <text x="64" y="${footerY}" font-family="${primaryFont}" font-size="52" font-weight="800" fill="#FFFFFF">
+          <text x="64" y="${footerY}" font-family="${primaryFont}" font-size="56" font-weight="800" fill="#FFFFFF">
             ${formattedCaption}
           </text>
         `;
@@ -146,12 +160,12 @@ export class MockAdComposer {
           </text>
         </g>
 
-        <!-- TOP-RIGHT BRAND BADGE (Ref 1013.mp4 Style) -->
+        <!-- TOP-RIGHT CLIENT LOGO LOCKUP (>=220px width, Y >= 250px) -->
         <g id="top-right-brand">
-          <rect x="740" y="${headerY - 10}" width="276" height="52" rx="26" fill="rgba(15, 23, 42, 0.88)" stroke="${options.accentColor}" stroke-width="1.2" />
-          <circle cx="768" cy="${headerY + 16}" r="14" fill="${options.accentColor}" />
-          <text x="768" y="${headerY + 21}" font-family="'Playfair Display', Georgia, serif" font-size="14" font-weight="900" fill="#0F172A" text-anchor="middle">R</text>
-          <text x="794" y="${headerY + 22}" font-family="'Inter', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">REALCRM LUXURY</text>
+          <rect x="720" y="${headerY - 10}" width="296" height="52" rx="26" fill="rgba(15, 23, 42, 0.88)" stroke="${options.accentColor}" stroke-width="1.2" />
+          <circle cx="748" cy="${headerY + 16}" r="14" fill="${options.accentColor}" />
+          <text x="748" y="${headerY + 21}" font-family="'Playfair Display', Georgia, serif" font-size="14" font-weight="900" fill="#0F172A" text-anchor="middle">${this.escapeXml((options.sublabel || 'L')[0].toUpperCase())}</text>
+          <text x="774" y="${headerY + 22}" font-family="'Inter', sans-serif" font-size="12" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">${this.escapeXml(options.sublabel ? options.sublabel.toUpperCase() : 'VERIFIED LUXURY')}</text>
         </g>
 
         <!-- BOTTOM SAFE-ZONE OVERLAY -->
@@ -252,20 +266,20 @@ export class MockAdComposer {
           </text>
         </g>
 
-        <!-- Top Safe Zone Title -->
+        <!-- Top Safe Zone Title (Y >= 250px) -->
         <g id="top-title">
-          <rect x="64" y="200" width="340" height="42" rx="21" fill="rgba(15, 23, 42, 0.95)" stroke="${options.accentColor}" stroke-width="1.5" />
-          <text x="88" y="226" font-family="'Inter', sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" letter-spacing="1">
+          <rect x="64" y="260" width="340" height="42" rx="21" fill="rgba(15, 23, 42, 0.95)" stroke="${options.accentColor}" stroke-width="1.5" />
+          <text x="88" y="286" font-family="'Inter', sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" letter-spacing="1">
             LOCATION &amp; CONNECTIVITY
           </text>
         </g>
 
-        <!-- Top Right Logo -->
+        <!-- Top Right Logo (>= 220px, Y >= 250px) -->
         <g id="top-right-logo">
-          <rect x="740" y="195" width="276" height="52" rx="26" fill="rgba(15, 23, 42, 0.88)" stroke="${options.accentColor}" stroke-width="1.2" />
-          <circle cx="768" cy="221" r="14" fill="${options.accentColor}" />
-          <text x="768" y="226" font-family="'Playfair Display', Georgia, serif" font-size="14" font-weight="900" fill="#0F172A" text-anchor="middle">R</text>
-          <text x="794" y="227" font-family="'Inter', sans-serif" font-size="13" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">REALCRM LUXURY</text>
+          <rect x="720" y="250" width="296" height="52" rx="26" fill="rgba(15, 23, 42, 0.88)" stroke="${options.accentColor}" stroke-width="1.2" />
+          <circle cx="748" cy="276" r="14" fill="${options.accentColor}" />
+          <text x="748" y="281" font-family="'Playfair Display', Georgia, serif" font-size="14" font-weight="900" fill="#0F172A" text-anchor="middle">${this.escapeXml((options.projectName || 'P')[0].toUpperCase())}</text>
+          <text x="774" y="282" font-family="'Inter', sans-serif" font-size="12" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">${this.escapeXml(options.projectName.toUpperCase())}</text>
         </g>
 
         <!-- Bottom Safe Zone Hook Caption -->
@@ -328,7 +342,7 @@ export class MockAdComposer {
 
         <!-- Brand Eyebrow -->
         <text x="540" y="590" font-family="'Inter', sans-serif" font-size="15" font-weight="700" fill="#D4AF37" letter-spacing="4" text-anchor="middle">
-          REALCRM RESIDENTIAL COLLECTION
+          ${this.escapeXml(options.projectName.toUpperCase())} RESIDENCES
         </text>
 
         <!-- Project Title -->
@@ -370,7 +384,7 @@ export class MockAdComposer {
 
         <!-- Footer Contact Info -->
         <text x="540" y="1350" font-family="'Inter', sans-serif" font-size="17" font-weight="500" fill="#94A3B8" text-anchor="middle">
-          ${options.phone ? `Inquire via RealCRM: ${this.escapeXml(options.phone)}` : 'Exclusive Inquiries via RealCRM Portal'}
+          ${options.phone ? `Direct Inquiries: ${this.escapeXml(options.phone)}` : 'Exclusive Inquiries & Site Visits Available'}
         </text>
       </svg>
     `;
@@ -578,12 +592,17 @@ export class MockAdComposer {
 
         // Check if this scene uses the Runway generative video clip
         if (scene.runwayClip && runwayClipPath && fs.existsSync(runwayClipPath)) {
-          // Scale & composite overlay on top of Runway video clip
+          // Scale & composite overlay on top of Runway video clip with split blurred background canvas
           await runFfmpeg([
             '-y',
             '-i', runwayClipPath,
             '-i', overlayPath,
-            '-filter_complex', '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p[bg];[bg][1:v]overlay=0:0,format=yuv420p[outv]',
+            '-filter_complex',
+            '[0:v]split=2[r_bg][r_fg];' +
+            '[r_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.15:contrast=0.9[blurred_bg];' +
+            '[r_fg]scale=1080:1920:force_original_aspect_ratio=decrease,format=yuv420p[fg_fit];' +
+            '[blurred_bg][fg_fit]overlay=(W-w)/2:(H-h)/2[base];' +
+            '[base][1:v]overlay=0:0,format=yuv420p[outv]',
             '-map', '[outv]',
             '-t', String(scene.seconds),
             '-c:v', 'libx264',
@@ -613,13 +632,18 @@ export class MockAdComposer {
           const isVideoFile = /\.(mp4|mov|webm|m4v|avi)$/i.test(inputMediaPath);
 
           if (isVideoFile) {
-            // Scale, crop to 1080x1920 portrait with subtle cinematic color grade
+            // Scale non-9:16 video on luxurious blurred/darkened background canvas of same clip
             await runFfmpeg([
               '-y',
               '-stream_loop', '-1',
               '-i', inputMediaPath,
               '-i', overlayPath,
-              '-filter_complex', '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.06:saturation=1.04:gamma=0.98,format=yuv420p[v0];[v0][1:v]overlay=0:0,format=yuv420p[outv]',
+              '-filter_complex',
+              '[0:v]split=2[v_bg][v_fg];' +
+              '[v_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.16:contrast=0.92[blurred_bg];' +
+              '[v_fg]scale=1080:1920:force_original_aspect_ratio=decrease,eq=contrast=1.06:saturation=1.04:gamma=0.98,format=yuv420p[fg_fit];' +
+              '[blurred_bg][fg_fit]overlay=(W-w)/2:(H-h)/2[base];' +
+              '[base][1:v]overlay=0:0,format=yuv420p[outv]',
               '-map', '[outv]',
               '-t', String(scene.seconds),
               '-c:v', 'libx264',
@@ -629,7 +653,7 @@ export class MockAdComposer {
               sceneClipPath,
             ]);
           } else {
-            // Deterministic pan/zoom motion via zoompan with cinematic color grading
+            // Pan/zoom motion on blurred background canvas of the same photo
             const zoomMotion =
               i % 2 === 0
                 ? "zoompan=z='min(zoom+0.0015,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=120:s=1080x1920:fps=24"
@@ -640,7 +664,12 @@ export class MockAdComposer {
               '-loop', '1',
               '-i', inputMediaPath,
               '-i', overlayPath,
-              '-filter_complex', `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,${zoomMotion},eq=contrast=1.05:saturation=1.04,format=yuv420p[motion];[motion][1:v]overlay=0:0,format=yuv420p[outv]`,
+              '-filter_complex',
+              '[0:v]split=2[img_bg][img_fg];' +
+              '[img_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.16:contrast=0.92[blurred_bg];' +
+              `[img_fg]scale=1080:1920:force_original_aspect_ratio=decrease,${zoomMotion},eq=contrast=1.05:saturation=1.04,format=yuv420p[fg_motion];` +
+              '[blurred_bg][fg_motion]overlay=(W-w)/2:(H-h)/2[base];' +
+              '[base][1:v]overlay=0:0,format=yuv420p[outv]',
               '-map', '[outv]',
               '-t', String(scene.seconds),
               '-c:v', 'libx264',
@@ -689,27 +718,28 @@ export class MockAdComposer {
       });
       const escapedAss = assPath.replace(/\\/g, '/').replace(':', '\\:');
 
-      // Concatenate video, burn animated ASS subtitles, and mix music ducked under voiceover
-      // FIX (Phase A): Mix music ducked under voiceover with duration=longest, -14 LUFS loudnorm, TP <= -1.5 dBTP limiter
+      // Concatenate video, burn animated ASS subtitles (with libass HarfBuzz fontsdir), and mix music ducked under voiceover
+      // FIX (Phase A & B): fontsdir for Noto Sans Devanagari, duration=longest, -14 LUFS loudnorm, TP <= -1.5 dBTP limiter
+      const fontsDir = resolveFontsDir();
       const filterComplex =
-        `[0:v]ass='${escapedAss}'[vout];` +
-        `[2:a]volume=0.20,afade=t=in:d=1,afade=t=out:st=${Math.max(1, campaign.durationSeconds - 2)}:d=2,aformat=channel_layouts=stereo:sample_rates=48000[music];` +
+        `[0:v]ass='${escapedAss}':fontsdir='${fontsDir}'[vout];` +
+        `[2:a]volume=0.08,afade=t=in:d=1,afade=t=out:st=${Math.max(1, campaign.durationSeconds - 2)}:d=2,aformat=channel_layouts=stereo:sample_rates=48000[music];` +
         `[1:a]aformat=channel_layouts=stereo:sample_rates=48000,asplit=2[vo][sc];` +
         `[music][sc]sidechaincompress=threshold=0.03:ratio=7:attack=25:release=350[ducked];` +
         `[vo][ducked]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[mixed];` +
-        `[mixed]loudnorm=I=-14:LRA=7:TP=-1.5,alimiter=limit=-1.5dB:level=false,aformat=channel_layouts=stereo:sample_rates=48000[aout]`;
+        `[mixed]loudnorm=I=-14:LRA=7:tp=-1.5,alimiter=level=0:limit=0.841,aformat=channel_layouts=stereo:sample_rates=48000[aout]`;
 
       const voDuration = await mockVoiceoverService.probeAudioDuration(voTrackPath);
       const musicDuration = await mockVoiceoverService.probeAudioDuration(ambientMusicPath);
 
-      logger.info('--- FINAL MIX AUDIO INPUTS AUDIT ---');
+      logger.info('--- FINAL MIX AUDIO INPUTS AUDIT (CAMPAIGN) ---');
       logger.info({
         campaignId: campaign.id,
         targetDuration: campaign.durationSeconds,
         input0_video_footage: { source: concatListFile, audioStream: 'MUTED (-an / 0 audio channels)', duration: campaign.durationSeconds },
         input1_narration: { source: path.basename(voTrackPath), duration: voDuration, startSeconds: 0, endSeconds: voDuration, volume: 1.0, mixedTimes: 1 },
-        input2_music_bed: { source: path.basename(ambientMusicPath), duration: musicDuration, startSeconds: 0, endSeconds: campaign.durationSeconds, volume: 0.20, ducking: '-12dB sidechain' },
-        mastering: 'loudnorm I=-14 LRA=7 TP=-1.5, alimiter limit=-1.5dB, 48kHz stereo AAC'
+        input2_music_bed: { source: path.basename(ambientMusicPath), duration: musicDuration, startSeconds: 0, endSeconds: campaign.durationSeconds, volume: 0.08, ducking: '-12dB sidechain' },
+        mastering: 'loudnorm I=-14 LRA=7 tp=-1.5, alimiter level=0 limit=0.841, 48kHz stereo AAC'
       }, `Final Audio Mix Plan for ${campaign.id}`);
 
       await runFfmpeg([
@@ -751,6 +781,7 @@ export class MockAdComposer {
         audioPath: outputPath,
         expectedVideoDuration: campaign.durationSeconds,
         campaignId: campaign.id,
+        speechWindows: script.scenes.map((s) => ({ startSeconds: s.startSeconds, endSeconds: s.endSeconds })),
       });
 
       if (!audioQa.passed) {
@@ -833,7 +864,7 @@ export class MockAdComposer {
     // Scene 1 (3.5s): Hook Opening (entrance / push-in)
     // Scene 2 (5.0s): Living Room Hero (Runway AI cinematic motion or client master)
     // Scene 3 (4.0s): Animated Location Map Showcase
-    const pilotScenes = [
+    const pilotScenes: MockScene[] = [
       {
         assetId: 'entrance',
         seconds: 3.5,
@@ -851,6 +882,8 @@ export class MockAdComposer {
         language: 'Hinglish',
         motion: 'gentle_dolly_in',
         runwayClip: true,
+        modelArkClip: true,
+        aiAnimationProvider: 'modelark',
       },
       {
         assetId: 'location_map',
@@ -911,7 +944,11 @@ export class MockAdComposer {
             '-i', runwayClipPath,
             '-i', overlayPath,
             '-filter_complex',
-            '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p[bg];[bg][1:v]overlay=0:0,format=yuv420p[outv]',
+            '[0:v]split=2[r_bg][r_fg];' +
+            '[r_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.15:contrast=0.9[blurred_bg];' +
+            '[r_fg]scale=1080:1920:force_original_aspect_ratio=decrease,format=yuv420p[fg_fit];' +
+            '[blurred_bg][fg_fit]overlay=(W-w)/2:(H-h)/2[base];' +
+            '[base][1:v]overlay=0:0,format=yuv420p[outv]',
             '-map', '[outv]',
             '-t', String(scene.seconds),
             '-c:v', 'libx264',
@@ -946,7 +983,11 @@ export class MockAdComposer {
               '-i', inputMediaPath,
               '-i', overlayPath,
               '-filter_complex',
-              '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.06:saturation=1.04:gamma=0.98,format=yuv420p[v0];[v0][1:v]overlay=0:0,format=yuv420p[outv]',
+              '[0:v]split=2[v_bg][v_fg];' +
+              '[v_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.16:contrast=0.92[blurred_bg];' +
+              '[v_fg]scale=1080:1920:force_original_aspect_ratio=decrease,eq=contrast=1.06:saturation=1.04:gamma=0.98,format=yuv420p[fg_fit];' +
+              '[blurred_bg][fg_fit]overlay=(W-w)/2:(H-h)/2[base];' +
+              '[base][1:v]overlay=0:0,format=yuv420p[outv]',
               '-map', '[outv]',
               '-t', String(scene.seconds),
               '-c:v', 'libx264',
@@ -964,7 +1005,11 @@ export class MockAdComposer {
               '-i', inputMediaPath,
               '-i', overlayPath,
               '-filter_complex',
-              `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,${zoomMotion},eq=contrast=1.05:saturation=1.04,format=yuv420p[motion];[motion][1:v]overlay=0:0,format=yuv420p[outv]`,
+              '[0:v]split=2[img_bg][img_fg];' +
+              '[img_bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5,eq=brightness=-0.16:contrast=0.92[blurred_bg];' +
+              `[img_fg]scale=1080:1920:force_original_aspect_ratio=decrease,${zoomMotion},eq=contrast=1.05:saturation=1.04,format=yuv420p[fg_motion];` +
+              '[blurred_bg][fg_motion]overlay=(W-w)/2:(H-h)/2[base];' +
+              '[base][1:v]overlay=0:0,format=yuv420p[outv]',
               '-map', '[outv]',
               '-t', String(scene.seconds),
               '-c:v', 'libx264',
@@ -1027,27 +1072,28 @@ export class MockAdComposer {
       await mockVoiceoverService.writeAssSubtitleFile(timeline, assPath);
       const escapedAss = assPath.replace(/\\/g, '/').replace(':', '\\:');
 
-      // Final pilot render: video + ASS subtitles + ducked ambient audio mix
+      // Final pilot render: video + ASS subtitles (with libass HarfBuzz fontsdir) + ducked ambient audio mix
+      const pilotFontsDir = resolveFontsDir();
       const pilotFilterComplex =
-        `[0:v]ass='${escapedAss}'[vout];` +
+        `[0:v]ass='${escapedAss}':fontsdir='${pilotFontsDir}'[vout];` +
         `[2:a]volume=0.20,afade=t=in:d=0.8,afade=t=out:st=${totalPilotDuration - 1.5}:d=1.5,aformat=channel_layouts=stereo:sample_rates=48000[music];` +
         `[1:a]aformat=channel_layouts=stereo:sample_rates=48000,asplit=2[vo][sc];` +
         `[music][sc]sidechaincompress=threshold=0.03:ratio=7:attack=25:release=350[ducked];` +
         `[vo][ducked]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[mixed];` +
         `[mixed]loudnorm=I=-14:LRA=7:TP=-1.5,alimiter=limit=-1.5dB:level=false,aformat=channel_layouts=stereo:sample_rates=48000[aout]`;
 
-      const voDuration = await mockVoiceoverService.probeAudioDuration(voTrackPath);
-      const musicDuration = await mockVoiceoverService.probeAudioDuration(ambientMusicPath);
+      const pilotVoDuration = await mockVoiceoverService.probeAudioDuration(voTrackPath);
+      const pilotMusicDuration = await mockVoiceoverService.probeAudioDuration(ambientMusicPath);
 
-      logger.info('--- FINAL MIX AUDIO INPUTS AUDIT ---');
+      logger.info('--- FINAL MIX AUDIO INPUTS AUDIT (PILOT) ---');
       logger.info({
-        campaignId: campaign.id,
-        targetDuration: campaign.durationSeconds,
-        input0_video_footage: { source: concatListFile, audioStream: 'MUTED (-an / 0 audio channels)', duration: campaign.durationSeconds },
-        input1_narration: { source: path.basename(voTrackPath), duration: voDuration, startSeconds: 0, endSeconds: voDuration, volume: 1.0, mixedTimes: 1 },
-        input2_music_bed: { source: path.basename(ambientMusicPath), duration: musicDuration, startSeconds: 0, endSeconds: campaign.durationSeconds, volume: 0.20, ducking: '-12dB sidechain' },
+        campaignId: pilotCampaignSpec.id,
+        targetDuration: pilotCampaignSpec.durationSeconds,
+        input0_video_footage: { source: concatListFile, audioStream: 'MUTED (-an / 0 audio channels)', duration: pilotCampaignSpec.durationSeconds },
+        input1_narration: { source: path.basename(voTrackPath), duration: pilotVoDuration, startSeconds: 0, endSeconds: pilotVoDuration, volume: 1.0, mixedTimes: 1 },
+        input2_music_bed: { source: path.basename(ambientMusicPath), duration: pilotMusicDuration, startSeconds: 0, endSeconds: pilotCampaignSpec.durationSeconds, volume: 0.20, ducking: '-12dB sidechain' },
         mastering: 'loudnorm I=-14 LRA=7 TP=-1.5, alimiter limit=-1.5dB, 48kHz stereo AAC'
-      }, `Final Audio Mix Plan for ${campaign.id}`);
+      }, `Final Audio Mix Plan for ${pilotCampaignSpec.id}`);
 
       await runFfmpeg([
         '-y',

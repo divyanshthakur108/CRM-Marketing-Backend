@@ -4,11 +4,12 @@ import path from 'path';
 import crypto from 'crypto';
 import { execFile, execSync } from 'child_process';
 import { promisify } from 'util';
-import { SarvamAIClient } from 'sarvamai';
+import { elevenLabsClient } from './elevenLabsClient.js';
 import { logger } from '../../config/logger.js';
 import { runFfmpeg, resolveFfmpegBinary, resolveFfprobeBinary } from '../../utils/ffmpeg.js';
 import { MockCampaign, MockPropertyProject } from './mockPropertySchema.js';
 import { mockAiGenStorage } from './mockAiGenStorage.js';
+import { mockAudioEngine } from './mockAudioEngine.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -113,7 +114,9 @@ export class MockVoiceoverService {
       const extractedHighlights = (sc.text.match(/\*([^*]+)\*/g) || []).map((w) => w.replace(/\*/g, ''));
       const roleOrAsset = (sc.role + ' ' + (sc.assetId || '')).toLowerCase();
 
-      if (langKey === 'hi') {
+      if (sc.ttsText) {
+        narrationText = sc.ttsText;
+      } else if (langKey === 'hi') {
         // Modern Architectural Profile — Pure, clean Hindi
         if (roleOrAsset.includes('hook') || roleOrAsset.includes('rapid_opening')) {
           narrationText = 'एक ऐसा घर, जो आपकी पहचान और सोच को नई ऊँचाई दे।';
@@ -255,160 +258,463 @@ export class MockVoiceoverService {
   }
 
   /**
+   * Synthesizes TTS for a single scene or text line using ElevenLabs TTS (or offline SAPI fallback).
+   * Strict SHA-256 disk caching keyed across script + voice + model + settings.
+   */
+  public async synthesizeSceneTts(item: {
+    index: number;
+    text: string;
+    language?: string;
+    model?: string;
+    speaker?: string;
+    pace?: number;
+    speechSampleRate?: number;
+  }): Promise<{ audioPath: string; totalSamples: number; durationSeconds: number; sampleRate: number; fromCache: boolean; provider: string }> {
+    const voiceId = item.speaker || process.env.ELEVENLABS_VOICE_ID || 'pNInz6obpgDQGcFmaJgB'; // Adam
+    const model = item.model || process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2';
+    const pace = item.pace !== undefined ? item.pace : parseFloat(process.env.ELEVENLABS_SPEED || '1.0');
+    const speechSampleRate = item.speechSampleRate || 48000;
+
+    // Strict SHA-256 caching key across script + voice + model + settings
+    const cacheKey = crypto
+      .createHash('sha256')
+      .update(`${item.text}_${model}_${voiceId}_${pace}_${speechSampleRate}`)
+      .digest('hex');
+    const cachedPath = path.join(this.cacheDir, `${cacheKey}.wav`);
+
+    if (fs.existsSync(cachedPath)) {
+      const info = await mockAudioEngine.measureWavSamples(cachedPath);
+      logger.info({ index: item.index, cacheKey, durationSeconds: info.durationSeconds }, 'Reusing cached ElevenLabs TTS clip');
+      return {
+        audioPath: cachedPath,
+        totalSamples: info.totalSamples,
+        durationSeconds: info.durationSeconds,
+        sampleRate: info.sampleRate,
+        fromCache: true,
+        provider: 'elevenlabs_cache',
+      };
+    }
+
+    const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
+    if (!elevenLabsKey) {
+      logger.warn({ index: item.index }, 'ELEVENLABS_API_KEY missing; using offline SAPI voice synthesis');
+      const fallbackPath = path.join(this.audioDir, `sapi_scene_${item.index}_${Date.now()}.wav`);
+      await this.synthesizeSapiClip(item.text, fallbackPath);
+      const info = await mockAudioEngine.measureWavSamples(fallbackPath);
+      return {
+        audioPath: fallbackPath,
+        totalSamples: info.totalSamples,
+        durationSeconds: info.durationSeconds,
+        sampleRate: info.sampleRate,
+        fromCache: false,
+        provider: 'sapi_offline',
+      };
+    }
+
+    // Call ElevenLabs /text-to-speech with 48 kHz WAV (with graceful offline fallback)
+    try {
+      logger.info({ index: item.index, charCount: item.text.length, model, voiceId, pace, speechSampleRate }, 'Calling ElevenLabs /text-to-speech');
+      const speechRes = await elevenLabsClient.generateSpeechWithTimestamps({
+        text: item.text,
+        voiceId,
+        modelId: model,
+        speed: pace,
+      });
+
+      await fsPromises.copyFile(speechRes.audioWavPath, cachedPath);
+      const info = await mockAudioEngine.measureWavSamples(cachedPath);
+
+      return {
+        audioPath: cachedPath,
+        totalSamples: info.totalSamples,
+        durationSeconds: info.durationSeconds,
+        sampleRate: info.sampleRate,
+        fromCache: false,
+        provider: 'elevenlabs_api',
+      };
+    } catch (elErr: any) {
+      logger.warn({ index: item.index, err: elErr?.message }, 'ElevenLabs TTS call failed or offline; using offline SAPI speech engine');
+      const fallbackPath = path.join(this.audioDir, `sapi_scene_${item.index}_${Date.now()}.wav`);
+      await this.synthesizeSapiClip(item.text, fallbackPath);
+      const info = await mockAudioEngine.measureWavSamples(fallbackPath);
+      return {
+        audioPath: fallbackPath,
+        totalSamples: info.totalSamples,
+        durationSeconds: info.durationSeconds,
+        sampleRate: info.sampleRate,
+        fromCache: false,
+        provider: 'sapi_offline',
+      };
+    }
+  }
+
+  /**
+   * Generates a single-line voice sample for user approval before full paid render.
+   */
+  public async generateVoiceSample(
+    text: string,
+    options?: { model?: string; speaker?: string; pace?: number; sampleRate?: number }
+  ): Promise<{ audioPath: string; totalSamples: number; durationSeconds: number; sampleRate: number; fromCache: boolean; estimatedCostInr: number; estimatedCostUsd: number }> {
+    const res = await this.synthesizeSceneTts({
+      index: 0,
+      text,
+      language: 'hi-IN',
+      model: options?.model,
+      speaker: options?.speaker,
+      pace: options?.pace,
+      speechSampleRate: options?.sampleRate,
+    });
+
+    // ElevenLabs pricing: ~$0.30 per 1,000 characters (~$0.0003 USD / char)
+    const costUsd = (text.length / 1000) * parseFloat(process.env.ELEVENLABS_COST_PER_1K_CHARS || '0.30');
+    const costInr = costUsd * 84;
+
+    return {
+      audioPath: res.audioPath,
+      totalSamples: res.totalSamples,
+      durationSeconds: res.durationSeconds,
+      sampleRate: res.sampleRate,
+      fromCache: res.fromCache,
+      estimatedCostInr: Number(costInr.toFixed(4)),
+      estimatedCostUsd: Number(costUsd.toFixed(6)),
+    };
+  }
+
+  /**
+   * Concatenates raw PCM samples in order with 0.4s gaps, then applies the vocal clarity DSP chain.
+   * Encodes to 48kHz stereo master WAV.
+   */
+  public async concatenatePcmSamples(
+    sceneClips: string[],
+    gapSeconds = 0.4,
+    outputWavPath: string
+  ): Promise<{ audioPath: string; totalSamples: number; durationSeconds: number; sampleRate: number }> {
+    const targetSampleRate = 48000;
+    const targetChannels = 2; // Stereo
+    const bitsPerSample = 16;
+    const bytesPerFrame = targetChannels * (bitsPerSample / 8); // 4 bytes
+
+    const pcmChunks: Buffer[] = [];
+    const gapFrames = Math.round(gapSeconds * targetSampleRate);
+    const gapSilenceBuffer = Buffer.alloc(gapFrames * bytesPerFrame, 0);
+
+    const tempDir = path.join(path.dirname(outputWavPath), `tmp_pcm_${Date.now()}`);
+    await fsPromises.mkdir(tempDir, { recursive: true });
+
+    for (let i = 0; i < sceneClips.length; i++) {
+      const clip = sceneClips[i];
+      // Normalize each clip to 48kHz stereo 16-bit PCM WAV
+      const normalizedClip = path.join(tempDir, `norm_${i}.wav`);
+      await runFfmpeg([
+        '-y',
+        '-i', clip,
+        '-ar', String(targetSampleRate),
+        '-ac', String(targetChannels),
+        '-c:a', 'pcm_s16le',
+        normalizedClip,
+      ]);
+
+      // Read raw PCM data chunk from normalized WAV
+      const fileBuf = await fsPromises.readFile(normalizedClip);
+      let dataOffset = 12;
+      let pcmData: Buffer | null = null;
+      while (dataOffset < fileBuf.length - 8) {
+        const chunkId = fileBuf.toString('ascii', dataOffset, dataOffset + 4);
+        const chunkSize = fileBuf.readUInt32LE(dataOffset + 4);
+        dataOffset += 8;
+        if (chunkId === 'data') {
+          pcmData = fileBuf.subarray(dataOffset, dataOffset + chunkSize);
+          break;
+        }
+        dataOffset += chunkSize;
+      }
+
+      if (pcmData && pcmData.length > 0) {
+        pcmChunks.push(pcmData);
+      }
+
+      // Add gap buffer between scenes (except after last scene)
+      if (i < sceneClips.length - 1 && gapFrames > 0) {
+        pcmChunks.push(gapSilenceBuffer);
+      }
+    }
+
+    await fsPromises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+
+    const totalPcmBytes = pcmChunks.reduce((acc, c) => acc + c.length, 0);
+    const rawPcm = Buffer.concat(pcmChunks, totalPcmBytes);
+
+    // Build 44-byte standard RIFF WAV Header
+    const header = Buffer.alloc(44);
+    const byteRate = targetSampleRate * targetChannels * (bitsPerSample / 8);
+    const blockAlign = targetChannels * (bitsPerSample / 8);
+
+    header.write('RIFF', 0);
+    header.writeUInt32LE(36 + totalPcmBytes, 4);
+    header.write('WAVE', 8);
+    header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20); // PCM
+    header.writeUInt16LE(targetChannels, 22);
+    header.writeUInt32LE(targetSampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(totalPcmBytes, 40);
+
+    const rawWavPath = outputWavPath.replace(/\.wav$/, '_raw.wav');
+    await fsPromises.writeFile(rawWavPath, Buffer.concat([header, rawPcm]));
+
+    // Apply Vocal Clarity Chain on narration before mixing:
+    // highpass ~100 Hz, cut ~320 Hz mud (-5 dB), presence boost ~3.2 kHz (+5 dB), light compression (ratio 2.5)
+    const vocalDspChain = 'highpass=f=100,equalizer=f=320:t=q:w=1.2:g=-5,equalizer=f=3200:t=q:w=1.5:g=+5,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120,aformat=channel_layouts=stereo:sample_rates=48000';
+    await runFfmpeg([
+      '-y',
+      '-i', rawWavPath,
+      '-af', vocalDspChain,
+      '-c:a', 'pcm_s16le',
+      '-ar', '48000',
+      outputWavPath,
+    ]);
+
+    await fsPromises.unlink(rawWavPath).catch(() => {});
+
+    const finalInfo = await mockAudioEngine.measureWavSamples(outputWavPath);
+    return {
+      audioPath: outputWavPath,
+      totalSamples: finalInfo.totalSamples,
+      durationSeconds: finalInfo.durationSeconds,
+      sampleRate: finalInfo.sampleRate,
+    };
+  }
+
+  /**
+   * Rebuilds the campaign timeline and animated caption schedule derived from
+   * real measured audio sample counts. Pads silence only at the very end.
+   */
+  public deriveTimelineFromAudio(
+    campaign: MockCampaign,
+    sceneAudioMetrics: Array<{ sceneIndex: number; audioDurationSeconds: number; text: string; captionText: string; highlightWords: string[] }>,
+    targetTotalDuration?: number
+  ): { script: NarrationScript; timeline: CaptionsTimeline; updatedScenes: MockCampaign['scenes'] } {
+    const isHindi = campaign.language?.toLowerCase().includes('hindi') && !campaign.language?.toLowerCase().includes('hinglish');
+    const langKey: 'en' | 'hi' | 'hinglish' = isHindi ? 'hi' : 'hinglish';
+
+    const scenes: SceneNarrationItem[] = [];
+    const cues: CaptionCueItem[] = [];
+    const updatedCampaignScenes: MockCampaign['scenes'] = [];
+
+    let currentStart = 0;
+    const leadInSec = 0.15;
+    const tailGapSec = 0.25;
+
+    for (let i = 0; i < sceneAudioMetrics.length; i++) {
+      const metric = sceneAudioMetrics[i];
+      const audioDur = metric.audioDurationSeconds;
+      const baseSceneDur = Number((leadInSec + audioDur + tailGapSec).toFixed(3));
+      // Ensure minimum visual duration of 3.0s or speech duration + buffer
+      let sceneDur = Math.max(3.0, baseSceneDur);
+
+      // If last scene and targetTotalDuration is specified, pad remaining duration onto endcard
+      if (i === sceneAudioMetrics.length - 1 && targetTotalDuration && targetTotalDuration > currentStart + sceneDur) {
+        sceneDur = Number((targetTotalDuration - currentStart).toFixed(3));
+      }
+
+      const sceneEnd = currentStart + sceneDur;
+      const speechStart = currentStart + leadInSec;
+      const speechEnd = speechStart + audioDur;
+
+      scenes.push({
+        sceneIndex: i,
+        sceneRole: campaign.scenes[i]?.role || `scene_${i}`,
+        sceneDuration: sceneDur,
+        startSeconds: currentStart,
+        endSeconds: sceneEnd,
+        narrationText: metric.text,
+        captionText: metric.captionText,
+        highlightWords: metric.highlightWords,
+        language: langKey,
+        audioDurationSeconds: audioDur,
+      });
+
+      // Break caption into word-by-word timestamps matching speech timing
+      const cleanWords = metric.captionText.replace(/\*/g, '').split(/\s+/).filter(Boolean);
+      const wordDuration = cleanWords.length > 0 ? audioDur / cleanWords.length : audioDur;
+      const wordsWithTiming: CaptionCueWord[] = cleanWords.map((w, wIdx) => {
+        const wStart = speechStart + wIdx * wordDuration;
+        const wEnd = wStart + wordDuration;
+        const isEmp = metric.highlightWords.some(
+          (hw) => w.toLowerCase().includes(hw.toLowerCase()) || hw.toLowerCase().includes(w.toLowerCase())
+        );
+        return {
+          word: w,
+          startSeconds: Number(wStart.toFixed(2)),
+          endSeconds: Number(wEnd.toFixed(2)),
+          isEmphasis: isEmp,
+        };
+      });
+
+      const assCleanText = this.formatAssDialogueText(metric.captionText, metric.highlightWords);
+      cues.push({
+        index: i,
+        startSeconds: Number(speechStart.toFixed(2)),
+        endSeconds: Number(speechEnd.toFixed(2)),
+        text: metric.captionText,
+        highlightWords: metric.highlightWords,
+        words: wordsWithTiming,
+        assLine: `Dialogue: 0,${this.formatAssTime(speechStart)},${this.formatAssTime(speechEnd + 0.15)},LuxuryCaption,,0,0,420,,{\\fad(150,150)}${assCleanText}`,
+      });
+
+      updatedCampaignScenes.push({
+        ...campaign.scenes[i],
+        seconds: sceneDur,
+      });
+
+      currentStart = sceneEnd;
+    }
+
+    const script: NarrationScript = {
+      campaignId: campaign.id,
+      campaignName: campaign.campaignName,
+      designProfile: campaign.designProfile,
+      totalDurationSeconds: currentStart,
+      language: campaign.language,
+      voiceTone: 'Warm, polished, confident real-estate editorial',
+      scenes,
+      generatedAt: new Date().toISOString(),
+    };
+
+    const timeline: CaptionsTimeline = {
+      campaignId: campaign.id,
+      designProfile: campaign.designProfile,
+      totalDurationSeconds: currentStart,
+      safeZoneMarginV: 420,
+      cues,
+      generatedAt: new Date().toISOString(),
+    };
+
+    return { script, timeline, updatedScenes: updatedCampaignScenes };
+  }
+
+  /**
    * Synthesizes the complete synchronized voiceover audio track.
-   * Prioritizes Sarvam AI Bulbul V4 Flash with intelligent disk caching.
-   * Gracefully falls back to Windows native SAPI if offline or unconfigured.
+   * 1. Per-scene TTS with Sarvam AI
+   * 2. Raw PCM sample concatenation with 0.4s gaps
+   * 3. Vocal clarity DSP chain
    */
   public async synthesizeVoiceoverTrack(
     script: NarrationScript,
     outputWavPath: string,
-    options?: { uploadedVoicePath?: string; speaker?: string }
-  ): Promise<{ audioPath: string; durationSeconds: number; wasUploaded: boolean; provider: string }> {
+    options?: { uploadedVoicePath?: string; speaker?: string; model?: string; pace?: number }
+  ): Promise<{ audioPath: string; durationSeconds: number; wasUploaded: boolean; provider: string; sceneClips: string[] }> {
     if (options?.uploadedVoicePath && fs.existsSync(options.uploadedVoicePath)) {
       logger.info({ path: options.uploadedVoicePath }, 'Using uploaded human voice audio track');
       await fsPromises.copyFile(options.uploadedVoicePath, outputWavPath);
       const duration = await this.probeAudioDuration(outputWavPath);
-      return { audioPath: outputWavPath, durationSeconds: duration, wasUploaded: true, provider: 'uploaded_human' };
+      return { audioPath: outputWavPath, durationSeconds: duration, wasUploaded: true, provider: 'uploaded_human', sceneClips: [] };
     }
 
     const tempDir = path.join(path.dirname(outputWavPath), `tmp_tts_${Date.now()}`);
     await fsPromises.mkdir(tempDir, { recursive: true });
 
-    const sarvamKey = process.env.SARVAM_API_KEY?.trim();
-    const speaker = options?.speaker || 'shubh_enhi_ads';
-    const batchItems: Array<{ index: number; text: string; outFile: string; startMs: number }> = [];
+    const sceneClips: string[] = [];
+    let providerUsed = 'elevenlabs_api';
 
+    logger.info({ scenesCount: script.scenes.length }, 'Synthesizing per-scene narration clips with ElevenLabs...');
     for (const scene of script.scenes) {
-      const clipPath = path.join(tempDir, `vo_scene_${scene.sceneIndex}.wav`);
-      batchItems.push({
+      const res = await this.synthesizeSceneTts({
         index: scene.sceneIndex,
         text: scene.narrationText,
-        outFile: clipPath,
-        startMs: Math.round(scene.startSeconds * 1000 + 350), // 350ms lead-in
+        language: 'hi-IN',
+        model: options?.model,
+        speaker: options?.speaker,
+        pace: options?.pace,
       });
-    }
-
-    let providerUsed = 'sapi';
-
-    if (sarvamKey) {
-      try {
-        logger.info({ speaker, count: batchItems.length }, 'Synthesizing voiceover with Sarvam AI Bulbul V4 Flash...');
-        const sarvamClient = new SarvamAIClient({ apiSubscriptionKey: sarvamKey });
-
-        for (const item of batchItems) {
-          const cacheKey = crypto.createHash('md5').update(`${item.text}_bulbul:v4-flash_${speaker}_hi-IN`).digest('hex');
-          const cachedPath = path.join(this.cacheDir, `${cacheKey}.wav`);
-
-          if (fs.existsSync(cachedPath)) {
-            logger.info({ index: item.index, cacheKey }, 'Reusing cached Sarvam voice clip');
-            await fsPromises.copyFile(cachedPath, item.outFile);
-          } else {
-            logger.info({ index: item.index, text: item.text }, 'Requesting Sarvam Bulbul V4 TTS clip...');
-            const response = await sarvamClient.textToSpeech.convert({
-              text: item.text,
-              model: 'bulbul:v4-flash',
-              speaker: speaker as any,
-              language_code: 'hi-IN',
-              output_audio_codec: 'wav',
-            });
-
-            if (!response.audios || response.audios.length === 0) {
-              throw new Error(`Empty audio returned for scene ${item.index}`);
-            }
-
-            const buf = Buffer.from(response.audios[0], 'base64');
-            await fsPromises.writeFile(cachedPath, buf);
-            await fsPromises.writeFile(item.outFile, buf);
-          }
-        }
-        providerUsed = 'sarvam_bulbul_v4';
-      } catch (sarvamErr: unknown) {
-        logger.warn({ err: sarvamErr }, 'Sarvam AI synthesis failed, falling back to offline SAPI speech engine');
-        providerUsed = 'sapi_fallback';
+      sceneClips.push(res.audioPath);
+      if (res.provider.includes('cache')) {
+        providerUsed = 'elevenlabs_cache';
+      } else if (res.provider.includes('sapi')) {
+        providerUsed = 'sapi_offline';
       }
     }
 
-    if (providerUsed !== 'sarvam_bulbul_v4') {
-      // Offline Windows SAPI Fallback
-      const batchJsonPath = path.join(tempDir, 'tts_batch.json');
-      await fsPromises.writeFile(batchJsonPath, JSON.stringify(batchItems, null, 2), 'utf8');
-
-      const psScriptPath = path.join(tempDir, 'run_sapi.ps1');
-      const psScript = `
-        param([string]$jsonPath)
-        $items = Get-Content $jsonPath -Raw | ConvertFrom-Json
-        $voice = New-Object -ComObject SAPI.SpVoice
-        $voice.Rate = -1
-        $voice.Volume = 100
-        foreach ($item in $items) {
-            $stream = New-Object -ComObject SAPI.SpFileStream
-            $stream.Open($item.outFile, 3, $false)
-            $voice.AudioOutputStream = $stream
-            $voice.Speak($item.text)
-            $stream.Close()
-        }
-      `;
-      await fsPromises.writeFile(psScriptPath, psScript, 'utf8');
-
-      execSync(`powershell -ExecutionPolicy Bypass -File "${psScriptPath}" -jsonPath "${batchJsonPath}"`, {
-        timeout: 25000,
-        stdio: 'pipe',
-      });
-    }
-
     // Diagnostic Instrumentation: Probe and log every synthesized audio clip
-    logger.info('--- VOICE TRACK INSTRUMENTATION AUDIT ---');
-    for (let i = 0; i < batchItems.length; i++) {
-      const clipDuration = await this.probeAudioDuration(batchItems[i].outFile);
+    logger.info('--- VOICE TRACK PER-SCENE INSTRUMENTATION AUDIT ---');
+    for (let i = 0; i < script.scenes.length; i++) {
+      const scene = script.scenes[i];
+      const clipInfo = await mockAudioEngine.measureWavSamples(sceneClips[i]);
       logger.info(
         {
-          sceneIndex: batchItems[i].index,
-          charCount: batchItems[i].text.length,
-          text: batchItems[i].text,
-          startMs: batchItems[i].startMs,
-          measuredClipDurationSec: clipDuration,
-          clipFile: path.basename(batchItems[i].outFile),
+          sceneIndex: scene.sceneIndex,
+          charCount: scene.narrationText.length,
+          text: scene.narrationText,
+          measuredClipDurationSec: clipInfo.durationSeconds,
+          totalSamples: clipInfo.totalSamples,
+          clipFile: path.basename(sceneClips[i]),
         },
-        `Scene ${batchItems[i].index} Audio Input Metric`
+        `Scene ${scene.sceneIndex} Narration Metric`
       );
     }
 
-    // Assemble all clips with exact timeline delay offsets into single master track
-    const ffmpegArgs: string[] = ['-y'];
-    const filterSegments: string[] = [];
-    const amixInputs: string[] = [];
-
-    for (let i = 0; i < batchItems.length; i++) {
-      ffmpegArgs.push('-i', batchItems[i].outFile);
-      const delay = Math.max(0, batchItems[i].startMs);
-      filterSegments.push(`[${i}:a]adelay=${delay}|${delay},volume=1.0[a${i}]`);
-      amixInputs.push(`[a${i}]`);
-    }
-
-    // FIX (Phase A): Use duration=longest (was duration=first which caused audio to cutoff at ~4.3s!)
-    // Plus Vocal Clarity Chain on narration before mixing:
-    // highpass=f=100 (subsonic rumble cut), equalizer=f=320 (mud cut -5dB), equalizer=f=3200 (presence boost +5dB), acompressor
-    const vocalDspChain = 'highpass=f=100,equalizer=f=320:t=q:w=1.2:g=-5,equalizer=f=3200:t=q:w=1.5:g=+5,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120,aformat=channel_layouts=stereo:sample_rates=48000';
-    const filterComplex = `${filterSegments.join('; ')}; ${amixInputs.join('')}amix=inputs=${batchItems.length}:duration=longest:dropout_transition=0:normalize=0[aout_raw]; [aout_raw]${vocalDspChain}[aout]`;
-
-    ffmpegArgs.push(
-      '-filter_complex', filterComplex,
-      '-map', '[aout]',
-      '-c:a', 'pcm_s16le',
-      '-ar', '48000',
-      outputWavPath
-    );
-
-    await runFfmpeg(ffmpegArgs);
-    const duration = await this.probeAudioDuration(outputWavPath);
+    // Concatenate raw samples in order with 0.4s gaps, encode to AAC/WAV once
+    const concatRes = await this.concatenatePcmSamples(sceneClips, 0.4, outputWavPath);
 
     logger.info(
-      { outputWavPath, durationSeconds: duration, provider: providerUsed, scenesCount: batchItems.length },
-      'Master voiceover track assembled and mastered with vocal DSP chain'
+      { outputWavPath, durationSeconds: concatRes.durationSeconds, provider: providerUsed, scenesCount: sceneClips.length },
+      'Master voiceover track concatenated from raw PCM samples with 0.4s gaps'
     );
 
     await fsPromises.rm(tempDir, { recursive: true, force: true }).catch(() => {});
-    return { audioPath: outputWavPath, durationSeconds: duration, wasUploaded: false, provider: providerUsed };
+    return {
+      audioPath: outputWavPath,
+      durationSeconds: concatRes.durationSeconds,
+      wasUploaded: false,
+      provider: providerUsed,
+      sceneClips,
+    };
+  }
+
+  /**
+   * Offline Windows SAPI speech synthesis helper.
+   */
+  public async synthesizeSapiClip(text: string, outFile: string): Promise<string> {
+    const tempRawWav = outFile.replace(/\.wav$/, `_sapi_raw_${Date.now()}.wav`);
+    const base64Text = Buffer.from(text, 'utf8').toString('base64');
+    const safeOutFile = tempRawWav.replace(/\\/g, '\\\\');
+    const psScript = `
+      $voice = New-Object -ComObject SAPI.SpVoice
+      $voice.Rate = -1
+      $voice.Volume = 100
+      $stream = New-Object -ComObject SAPI.SpFileStream
+      $stream.Open("${safeOutFile}", 3, $false)
+      $voice.AudioOutputStream = $stream
+      $decodedBytes = [System.Convert]::FromBase64String("${base64Text}")
+      $textToSpeak = [System.Text.Encoding]::UTF8.GetString($decodedBytes)
+      $voice.Speak($textToSpeak)
+      $stream.Close()
+    `;
+    const tempPs = path.join(path.dirname(outFile), `sapi_${Date.now()}.ps1`);
+    await fsPromises.writeFile(tempPs, psScript, 'utf8');
+    try {
+      execSync(`powershell -ExecutionPolicy Bypass -File "${tempPs}"`, {
+        timeout: 25000,
+        stdio: 'pipe',
+      });
+      // Resample to 48000Hz mono PCM to strictly respect broadcast specification
+      await runFfmpeg([
+        '-y',
+        '-i', tempRawWav,
+        '-ar', '48000',
+        '-ac', '1',
+        '-c:a', 'pcm_s16le',
+        outFile,
+      ]);
+    } finally {
+      await fsPromises.unlink(tempPs).catch(() => {});
+      await fsPromises.unlink(tempRawWav).catch(() => {});
+    }
+    return outFile;
   }
 
   /**

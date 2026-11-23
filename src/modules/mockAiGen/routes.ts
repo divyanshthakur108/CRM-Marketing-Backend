@@ -10,8 +10,14 @@ import {
   mapMockSlot,
   autoMapMockSlots,
   getMockCampaigns,
+  getFalModels,
+  triggerFalPilot,
+  getFalPilotStatus,
   triggerRunwayPilot,
   getRunwayPilotStatus,
+  triggerModelArkPilot,
+  getModelArkPilotStatus,
+  getModelArkModels,
   composeCampaignAd,
   composePilotAd,
   serveSandboxFile,
@@ -45,9 +51,19 @@ router.post('/auto-map', autoMapMockSlots);
 router.get('/campaigns', getMockCampaigns);
 router.post('/director/generate-storyboards', generateAutonomousStoryboards);
 
+// FAL AI Image-to-Video Engine (Kling, Seedance, MiniMax) with strict human cost gate
+router.get('/fal-models', getFalModels);
+router.post('/fal-pilot', triggerFalPilot);
+router.get('/fal-status/:requestId', getFalPilotStatus);
+
 // Runway pilot image-to-video with strict cost gate
 router.post('/runway-pilot', triggerRunwayPilot);
 router.get('/runway-status/:taskId', getRunwayPilotStatus);
+
+// BytePlus ModelArk Dreamina Seedance video animation with strict cost gate
+router.get('/modelark-models', getModelArkModels);
+router.post('/modelark-pilot', triggerModelArkPilot);
+router.get('/modelark-status/:taskId', getModelArkPilotStatus);
 
 // Complete ad composition (FFmpeg + safe zones + vector typography + ambient audio)
 router.post('/compose-ad', composeCampaignAd);

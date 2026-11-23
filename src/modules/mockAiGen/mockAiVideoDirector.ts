@@ -160,7 +160,10 @@ export class MockAiVideoDirector {
         text: 'आपका spacious living lounge, featuring designer floating chandeliers and ambient warm cove lighting.',
         language: 'Hinglish',
         motion: 'ambient_reveal',
-        runwayClip: true, // Runway motion candidate for chandelier
+        falClip: true, // FAL AI image-to-video candidate
+        runwayClip: true, // Legacy compatibility flag
+        modelArkClip: true, // Legacy compatibility flag
+        aiAnimationProvider: 'fal',
       },
       {
         assetId: resultA.timeline[3]?.assetId || 'mock_asset_1795067925472_3921fe35',
@@ -303,7 +306,10 @@ export class MockAiVideoDirector {
         text: 'सुव्यवस्थित मॉड्यूलर किचन, जिसमें है टिकाऊ मार्बल काउंटरटॉप्स और भरपूर स्टोरेज।',
         language: 'Hindi',
         motion: 'horizontal_glide',
-        runwayClip: true, // Runway motion candidate for kitchen
+        falClip: true, // FAL AI image-to-video candidate
+        runwayClip: true, // Legacy compatibility flag
+        modelArkClip: true, // Legacy compatibility flag
+        aiAnimationProvider: 'fal',
       },
       {
         assetId: resultB.timeline[3]?.assetId || 'mock_asset_1795067925137_08b9ded7',

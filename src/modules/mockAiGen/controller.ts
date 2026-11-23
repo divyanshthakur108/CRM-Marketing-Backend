@@ -261,6 +261,167 @@ export const getRunwayPilotStatus = async (req: Request, res: Response): Promise
   }
 };
 
+export const getModelArkModels = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const modelIds = await mockAiGenService.getModelArkModels();
+    const models = modelIds.map((id) => {
+      const isFlash = id.includes('flash') || id.includes('mini') || id.includes('fast');
+      return {
+        id,
+        name: id.includes('flash')
+          ? 'Seedance 2.5 Flash (Recommended)'
+          : id.includes('2-5')
+          ? 'Seedance 2.5 Flagship'
+          : id.includes('mini')
+          ? 'Seedance 2.0 Mini'
+          : 'Seedance 2.0 Fast',
+        description: isFlash
+          ? 'Fast turn-around, high structural stability, cost-effective'
+          : 'Highest cinematic fidelity, rich volumetric textures',
+        costEstimateUsd: isFlash ? 0.05 : 0.1,
+      };
+    });
+    res.status(200).json({ success: true, data: models });
+  } catch (err: any) {
+    logger.error('Error fetching ModelArk models:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+export const triggerModelArkPilot = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { campaignId, sceneIndex, promptText, model, hasHumanCostApproval } = req.body;
+
+    if (!campaignId || sceneIndex === undefined) {
+      res.status(400).json({
+        success: false,
+        message: 'campaignId and sceneIndex are required.',
+      });
+      return;
+    }
+
+    if (!hasHumanCostApproval) {
+      res.status(402).json({
+        success: false,
+        requiresHumanCostApproval: true,
+        estimatedCredits: 1,
+        estimatedCostUsd: 0.05,
+        message:
+          'CRITICAL BUDGET GATE: Explicit human approval required before initiating paid BytePlus ModelArk animation (~$0.05 USD / 1 credit for Seedance Flash). Set hasHumanCostApproval: true to confirm.',
+      });
+      return;
+    }
+
+    const result = await mockAiGenService.triggerModelArkPilot({
+      campaignId,
+      sceneIndex: Number(sceneIndex),
+      promptText,
+      model,
+      hasHumanCostApproval: Boolean(hasHumanCostApproval),
+    });
+
+    res.status(200).json({
+      success: true,
+      data: result.task,
+      message: result.message,
+    });
+  } catch (err: any) {
+    logger.error('Error triggering ModelArk pilot:', err);
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
+export const getModelArkPilotStatus = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { taskId } = req.params;
+    if (!taskId) {
+      res.status(400).json({ success: false, message: 'taskId is required.' });
+      return;
+    }
+
+    const status = await mockAiGenService.getModelArkPilotStatus(taskId);
+    res.status(200).json({
+      success: true,
+      data: status,
+    });
+  } catch (err: any) {
+    logger.error('Error querying ModelArk task status:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+export const getFalModels = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const models = await mockAiGenService.getFalModels();
+    res.status(200).json({ success: true, data: models });
+  } catch (err: any) {
+    logger.error('Error fetching FAL models:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+export const triggerFalPilot = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { campaignId, sceneIndex, modelId, cameraMotion, customPrompt, hasHumanCostApproval } = req.body;
+
+    if (!campaignId || sceneIndex === undefined) {
+      res.status(400).json({
+        success: false,
+        message: 'campaignId and sceneIndex are required.',
+      });
+      return;
+    }
+
+    if (!hasHumanCostApproval) {
+      res.status(402).json({
+        success: false,
+        requiresHumanCostApproval: true,
+        estimatedCostUsd: 0.05,
+        message:
+          'CRITICAL BUDGET GATE: Explicit human approval required before initiating paid FAL AI image-to-video generation. Set hasHumanCostApproval: true to confirm.',
+      });
+      return;
+    }
+
+    const result = await mockAiGenService.triggerFalPilot({
+      campaignId,
+      sceneIndex: Number(sceneIndex),
+      modelId,
+      cameraMotion,
+      customPrompt,
+      hasHumanCostApproval: Boolean(hasHumanCostApproval),
+    });
+
+    res.status(200).json({
+      success: true,
+      data: result.task,
+      message: result.message,
+    });
+  } catch (err: any) {
+    logger.error('Error triggering FAL pilot:', err);
+    res.status(400).json({ success: false, message: err.message });
+  }
+};
+
+export const getFalPilotStatus = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { requestId } = req.params;
+    if (!requestId) {
+      res.status(400).json({ success: false, message: 'requestId is required.' });
+      return;
+    }
+
+    const status = await mockAiGenService.getFalPilotStatus(requestId);
+    res.status(200).json({
+      success: true,
+      data: status,
+    });
+  } catch (err: any) {
+    logger.error('Error querying FAL task status:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 export const composeCampaignAd = async (req: Request, res: Response): Promise<void> => {
   try {
     const { campaignId } = req.body;

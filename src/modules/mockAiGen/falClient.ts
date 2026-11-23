@@ -349,6 +349,23 @@ export class FalClient {
     await fsPromises.writeFile(clipMetaPath, JSON.stringify(clip, null, 2), 'utf-8');
     return clip;
   }
+
+  /**
+   * High-level convenience method: Submits to FAL queue and polls to completion.
+   */
+  public async generateVideoClip(req: FalGenerationRequest): Promise<FalGeneratedClipRecord> {
+    const { requestId } = await this.submitImageToVideoJob(req);
+    return this.pollAndDownloadResult(requestId);
+  }
+
+  /**
+   * Retrieves tracked FAL job record by request ID.
+   */
+  public async getJobRecord(requestId: string): Promise<FalJobTrackingRecord | null> {
+    const jobFilePath = path.join(this.jobsDir, `${requestId}.json`);
+    if (!fs.existsSync(jobFilePath)) return null;
+    return JSON.parse(await fsPromises.readFile(jobFilePath, 'utf-8'));
+  }
 }
 
 export const falClient = new FalClient();

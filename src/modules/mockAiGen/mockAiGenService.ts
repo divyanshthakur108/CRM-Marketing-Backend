@@ -7,9 +7,12 @@ import {
   MockPropertyProject,
   MockPropertyProjectSchema,
   MockCampaign,
+  MockScene,
 } from './mockPropertySchema.js';
 import { mockAiGenStorage, StoredMockAsset } from './mockAiGenStorage.js';
+import { falClient, FAL_MODEL_REGISTRY, FalGeneratedClipRecord } from './falClient.js';
 import { mockRunwayClient, RunwayTaskResult } from './mockRunwayClient.js';
+import { mockModelArkClient, ModelArkTaskResult } from './mockModelArkClient.js';
 import { mockAdComposer, ComposedAdResult, isBannedAsset } from './mockAdComposer.js';
 import { mockVideoAnalyzer, AnalyzedVideoMetadata } from './mockVideoAnalyzer.js';
 import { mockVideoPreprocessor, PreprocessedAssetMetadata } from './mockVideoPreprocessor.js';
@@ -31,7 +34,9 @@ export interface MockAiGenState {
   sourceVideos: AnalyzedVideoMetadata[];
   slotMappings: Record<string, MockSlotMapping>;
   logoAsset?: StoredMockAsset;
+  falPilotClips?: Record<string, FalGeneratedClipRecord>;
   runwayPilotClips: Record<string, RunwayTaskResult>;
+  modelArkPilotClips?: Record<string, ModelArkTaskResult>;
   composedAds: Record<string, ComposedAdResult>;
 }
 
@@ -59,7 +64,9 @@ export class MockAiGenService {
         sourceVideos: this.state.sourceVideos,
         slotMappings: this.state.slotMappings,
         logoAsset: this.state.logoAsset,
+        falPilotClips: this.state.falPilotClips || {},
         runwayPilotClips: this.state.runwayPilotClips,
+        modelArkPilotClips: this.state.modelArkPilotClips || {},
         composedAds: this.state.composedAds,
         project: this.state.project,
       };
@@ -102,7 +109,9 @@ export class MockAiGenService {
       sourceVideos: savedState.sourceVideos || [],
       slotMappings: savedState.slotMappings || {},
       logoAsset: savedState.logoAsset,
+      falPilotClips: (savedState as any).falPilotClips || {},
       runwayPilotClips: savedState.runwayPilotClips || {},
+      modelArkPilotClips: savedState.modelArkPilotClips || {},
       composedAds: savedState.composedAds || {},
     };
 
@@ -530,6 +539,119 @@ export class MockAiGenService {
   }
 
   /**
+   * Retrieves active video generation models available on FAL AI
+   */
+  public async getFalModels(): Promise<Array<{ id: string; name: string; costUsd: number; defaultDurationSec: number; endpoint: string }>> {
+    return Object.values(FAL_MODEL_REGISTRY).map((m) => ({
+      id: m.id,
+      name: m.name,
+      costUsd: m.costPerClipUsd,
+      defaultDurationSec: m.defaultDurationSec,
+      endpoint: m.endpoint,
+    }));
+  }
+
+  /**
+   * Triggers FAL AI image-to-video generation for a designated scene in a campaign.
+   */
+  public async triggerFalPilot(params: {
+    campaignId: string;
+    sceneIndex: number;
+    modelId?: string;
+    cameraMotion?: 'slow_push_in' | 'gentle_pan_horizontal' | 'subtle_orbit' | 'vertical_rise';
+    customPrompt?: string;
+    hasHumanCostApproval: boolean;
+  }): Promise<{ task: any; message: string }> {
+    if (!this.state) await this.init();
+
+    const campaign = this.state!.project.campaigns.find((c) => c.id === params.campaignId);
+    if (!campaign) {
+      throw new Error(`Campaign "${params.campaignId}" not found.`);
+    }
+
+    const scene = campaign.scenes[params.sceneIndex];
+    if (!scene) {
+      throw new Error(`Scene at index ${params.sceneIndex} not found in campaign.`);
+    }
+
+    (scene as any).falClip = true;
+    scene.aiAnimationProvider = 'fal' as any;
+
+    const costEst = falClient.estimateCost(params.modelId);
+
+    if (!params.hasHumanCostApproval) {
+      const blockedTask = {
+        taskId: `fal_blocked_${Date.now()}`,
+        status: 'BLOCKED',
+        model: costEst.modelName,
+        estimatedCostUsd: costEst.estimatedCostUsd,
+        error: `CRITICAL BUDGET GATE: Human budget approval required before initiating paid FAL AI video generation ($${costEst.estimatedCostUsd.toFixed(2)} USD). Set hasHumanCostApproval: true to confirm.`,
+      };
+      logger.warn({ campaignId: params.campaignId, costEst }, 'FAL AI generation blocked: human budget approval not granted');
+      return {
+        task: blockedTask,
+        message: blockedTask.error,
+      };
+    }
+
+    // Resolve source image from mapping or uploaded assets
+    const mapping = this.state!.slotMappings[scene.assetId];
+    let sourceImagePath: string | undefined;
+
+    if (mapping) {
+      const asset =
+        this.state!.uploadedAssets.find((a) => a.assetId === mapping.assetId) ||
+        this.state!.sourceVideos.find((v) => v.assetId === mapping.assetId);
+      if (asset) sourceImagePath = asset.absolutePath;
+    }
+
+    if (!sourceImagePath && this.state!.uploadedAssets.length > 0) {
+      sourceImagePath = this.state!.uploadedAssets[0].absolutePath;
+    } else if (!sourceImagePath && this.state!.sourceVideos.length > 0) {
+      sourceImagePath = this.state!.sourceVideos[0].absolutePath;
+    }
+
+    if (!sourceImagePath || !fs.existsSync(sourceImagePath)) {
+      throw new Error(`Cannot generate FAL video clip for slot "${scene.assetId}": No source image found.`);
+    }
+
+    const cameraMotion = params.cameraMotion || 'slow_push_in';
+    const clipRecord = await falClient.generateVideoClip({
+      sourceAssetId: scene.assetId,
+      sourceImagePath,
+      modelId: params.modelId,
+      cameraMotion,
+      customMotionPrompt: params.customPrompt,
+      durationSeconds: scene.seconds || 5,
+    });
+
+    if (!this.state!.falPilotClips) {
+      this.state!.falPilotClips = {};
+    }
+    this.state!.falPilotClips[params.campaignId] = clipRecord;
+    await this.persistState();
+
+    return {
+      task: {
+        taskId: clipRecord.clipId,
+        requestId: clipRecord.requestId,
+        status: 'SUCCEEDED',
+        model: clipRecord.modelId,
+        costEstimateUsd: clipRecord.costUsd,
+        outputVideoUrl: clipRecord.localVideoUrl,
+        localVideoPath: clipRecord.localVideoPath,
+        durationSeconds: clipRecord.durationSeconds,
+      },
+      message: 'FAL AI image-to-video clip generated successfully.',
+    };
+  }
+
+  public async getFalPilotStatus(requestId: string): Promise<any> {
+    if (!this.state) await this.init();
+    return falClient.getJobRecord(requestId);
+  }
+
+  /**
    * Triggers Runway pilot generation for a designated scene in a campaign.
    */
   public async triggerRunwayPilot(params: {
@@ -549,8 +671,13 @@ export class MockAiGenService {
       throw new Error(`Scene at index ${params.sceneIndex} not found in campaign.`);
     }
 
+    // Automatically configure scene for Runway generative motion upon explicit user trigger
     if (!scene.runwayClip) {
-      throw new Error(`Scene "${scene.role}" is not configured for Runway generative motion.`);
+      scene.runwayClip = true;
+      logger.info(
+        { campaignId: params.campaignId, sceneIndex: params.sceneIndex, role: scene.role },
+        'Configured scene for Runway generative motion'
+      );
     }
 
     // Check if slot has an image mapped
@@ -605,6 +732,112 @@ export class MockAiGenService {
     return mockRunwayClient.getTaskStatus(taskId);
   }
 
+  public async getModelArkPilotStatus(taskId: string): Promise<any> {
+    if (!this.state) await this.init();
+    return Object.values(this.state!.modelArkPilotClips || {}).find((t) => t.taskId === taskId) || null;
+  }
+
+  /**
+   * Retrieves active video generation models available on BytePlus ModelArk
+   */
+  public async getModelArkModels(): Promise<string[]> {
+    return mockModelArkClient.getAvailableModels();
+  }
+
+  /**
+   * Triggers BytePlus ModelArk Dreamina Seedance animation for a designated scene in a campaign.
+   */
+  public async triggerModelArkPilot(params: {
+    campaignId: string;
+    sceneIndex: number;
+    promptText?: string;
+    model?: string;
+    hasHumanCostApproval: boolean;
+  }): Promise<{ task: ModelArkTaskResult; message: string }> {
+    if (!this.state) await this.init();
+
+    const campaign = this.state!.project.campaigns.find((c) => c.id === params.campaignId);
+    if (!campaign) {
+      throw new Error(`Campaign "${params.campaignId}" not found.`);
+    }
+
+    const scene = campaign.scenes[params.sceneIndex];
+    if (!scene) {
+      throw new Error(`Scene at index ${params.sceneIndex} not found in campaign.`);
+    }
+
+    // Configure scene for ModelArk generative motion
+    scene.modelArkClip = true;
+    scene.aiAnimationProvider = 'modelark';
+
+    // Check if slot has an image mapped
+    const mapping = this.state!.slotMappings[scene.assetId];
+    let sourceImagePath: string | undefined;
+
+    if (mapping) {
+      const asset =
+        this.state!.uploadedAssets.find((a) => a.assetId === mapping.assetId) ||
+        this.state!.sourceVideos.find((v) => v.assetId === mapping.assetId);
+      if (asset) sourceImagePath = asset.absolutePath;
+    }
+
+    if (!sourceImagePath && this.state!.uploadedAssets.length > 0) {
+      sourceImagePath = this.state!.uploadedAssets[0].absolutePath;
+    } else if (!sourceImagePath && this.state!.sourceVideos.length > 0) {
+      sourceImagePath = this.state!.sourceVideos[0].absolutePath;
+    }
+
+    if (!sourceImagePath || !fs.existsSync(sourceImagePath)) {
+      throw new Error(
+        `Cannot generate ModelArk animation for slot "${scene.assetId}": No original photo available. Upload a photo first.`
+      );
+    }
+
+    const promptText = params.promptText || this.buildModelArkPrompt(scene, this.state!.project.project.name);
+
+    const task = await mockModelArkClient.createImageToVideoTask({
+      promptImageUrl: sourceImagePath,
+      promptText,
+      model: params.model || 'dreamina-seedance-2-5-flash-261115',
+      ratio: '9:16',
+      resolution: '720p',
+      durationSeconds: 5,
+      hasHumanCostApproval: params.hasHumanCostApproval,
+    });
+
+    if (!this.state!.modelArkPilotClips) {
+      this.state!.modelArkPilotClips = {};
+    }
+    this.state!.modelArkPilotClips[params.campaignId] = task;
+    await this.persistState();
+
+    return {
+      task,
+      message: task.status === 'BLOCKED'
+        ? task.error || 'Generation blocked'
+        : task.status === 'FAILED'
+        ? task.error || 'ModelArk generation failed'
+        : task.fromCache
+        ? 'Reused verified cached ModelArk clip.'
+        : 'ModelArk cinematic animation task completed successfully.',
+    };
+  }
+
+  public buildModelArkPrompt(scene: MockScene, propertyName?: string): string {
+    const isExterior =
+      scene.role.includes('exterior') ||
+      scene.role.includes('facade') ||
+      scene.role.includes('entrance') ||
+      scene.role.includes('hook') ||
+      scene.role.includes('elevation');
+
+    if (isExterior) {
+      return `Create a photorealistic cinematic real-estate shot based on the provided reference image of ${propertyName || 'the property'}. Apply a very slow forward camera movement with natural parallax and restrained motion. Preserve the exact facade, balcony railings, windows, doors, structural proportions, materials and visible surroundings. Maintain natural lighting and stable architectural geometry. No additional floors, no extra windows, no morphing, no flicker, no artificial objects. No text or logos.`;
+    }
+
+    return `Animate the provided real property interior with a subtle, elegant camera movement. Preserve the original room layout, walls, ceiling, doors, windows, furniture, cabinetry, lighting fixtures and finishes. Maintain realistic reflections and consistent illumination. Produce a premium real-estate cinematography effect without changing the actual property. No distorted geometry, no invented objects, no text or logos.`;
+  }
+
   /**
    * Composes a complete 9:16 vertical video ad for a campaign using FFmpeg & Sharp
    */
@@ -649,14 +882,25 @@ export class MockAiGenService {
       ...this.state!.sourceVideos.map((v) => v.thumbnailPath),
     ].filter((p) => fs.existsSync(p) && !isBannedAsset(p));
 
-    // Check if a Runway pilot clip was generated for this campaign
-    const pilotClip = this.state!.runwayPilotClips[campaignId];
-    let runwayClipLocalPath: string | undefined;
+    // Check if a ModelArk or Runway AI animation clip was generated for this campaign
+    const modelArkClip = this.state!.modelArkPilotClips?.[campaignId] || Object.values(this.state!.modelArkPilotClips || {}).find((c) => c.status === 'SUCCEEDED');
+    const runwayClip = this.state!.runwayPilotClips[campaignId];
+    let aiClipLocalPath: string | undefined;
+    let aiTaskId: string | undefined;
 
-    if (pilotClip && pilotClip.localStorageKey) {
-      const resolved = path.resolve(process.cwd(), 'storage', pilotClip.localStorageKey);
+    if (modelArkClip && modelArkClip.localStorageKey) {
+      const resolved = path.resolve(process.cwd(), 'storage', modelArkClip.localStorageKey);
       if (fs.existsSync(resolved)) {
-        runwayClipLocalPath = resolved;
+        aiClipLocalPath = resolved;
+        aiTaskId = modelArkClip.taskId;
+      }
+    }
+
+    if (!aiClipLocalPath && runwayClip && runwayClip.localStorageKey) {
+      const resolved = path.resolve(process.cwd(), 'storage', runwayClip.localStorageKey);
+      if (fs.existsSync(resolved)) {
+        aiClipLocalPath = resolved;
+        aiTaskId = runwayClip.taskId;
       }
     }
 
@@ -665,8 +909,8 @@ export class MockAiGenService {
       this.state!.project,
       mappedPhotos,
       allAvailablePhotos,
-      runwayClipLocalPath,
-      pilotClip?.taskId
+      aiClipLocalPath,
+      aiTaskId
     );
 
     this.state!.composedAds[campaignId] = composedResult;
@@ -699,19 +943,33 @@ export class MockAiGenService {
       ...this.state!.sourceVideos.map((v) => v.absolutePath),
     ].filter((p) => fs.existsSync(p) && !isBannedAsset(p));
 
+    const modelArkClip = Object.values(this.state!.modelArkPilotClips || {}).find((c) => c.status === 'SUCCEEDED');
     const pilotClip = Object.values(this.state!.runwayPilotClips).find((c) => c.status === 'SUCCEEDED');
-    let runwayClipLocalPath: string | undefined;
-    if (pilotClip && pilotClip.localStorageKey) {
+    let aiClipLocalPath: string | undefined;
+    let aiTaskId: string | undefined;
+
+    if (modelArkClip && modelArkClip.localStorageKey) {
+      const resolved = path.resolve(process.cwd(), 'storage', modelArkClip.localStorageKey);
+      if (fs.existsSync(resolved)) {
+        aiClipLocalPath = resolved;
+        aiTaskId = modelArkClip.taskId;
+      }
+    }
+
+    if (!aiClipLocalPath && pilotClip && pilotClip.localStorageKey) {
       const resolved = path.resolve(process.cwd(), 'storage', pilotClip.localStorageKey);
-      if (fs.existsSync(resolved)) runwayClipLocalPath = resolved;
+      if (fs.existsSync(resolved)) {
+        aiClipLocalPath = resolved;
+        aiTaskId = pilotClip.taskId;
+      }
     }
 
     const composedResult = await mockAdComposer.composeStyleMatchPilot(
       this.state!.project,
       mappedPhotos,
       allAvailablePhotos,
-      runwayClipLocalPath,
-      pilotClip?.taskId
+      aiClipLocalPath,
+      aiTaskId
     );
 
     this.state!.composedAds['pilot_style_match_1013'] = composedResult;
@@ -727,7 +985,7 @@ export class MockAiGenService {
    */
   public async resetMockData(): Promise<{ success: boolean; message: string }> {
     const root = mockAiGenStorage.getRoot();
-    const subdirs = ['uploads', 'thumbnails', 'runway_clips', 'rendered_ads', 'audio'];
+    const subdirs = ['uploads', 'thumbnails', 'runway_clips', 'modelark_clips', 'rendered_ads', 'audio'];
 
     for (const sub of subdirs) {
       const fullPath = path.join(root, sub);
@@ -772,6 +1030,7 @@ export class MockAiGenService {
       slotMappings: {},
       logoAsset: undefined,
       runwayPilotClips: {},
+      modelArkPilotClips: {},
       composedAds: {},
     };
 

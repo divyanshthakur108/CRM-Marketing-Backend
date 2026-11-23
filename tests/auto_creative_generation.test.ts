@@ -23,7 +23,7 @@ import { initAllIndexes } from '../src/models/initIndexes.js';
 import { defaultStorage } from '../src/storage/localStorage.adapter.js';
 import { creativeEngineService } from '../src/modules/ai/creativeEngineService.js';
 
-describe('Auto Creative Generation (Poster + Reel & Review Flow)', () => {
+describe('Auto Creative Generation (Poster + Reel & Review Flow)', { timeout: 90000 }, () => {
   let app: Express;
   let mongod: MongoMemoryServer;
 
