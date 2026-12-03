@@ -59,6 +59,7 @@ Page: `CRM-Marketing-Frontend/src/pages/AdminCreativeLabPage.tsx`. Backend modul
 | **Clean-up** per file: before / after, approve | File detail → "Clean-up (step 1)" | ✅ safe fixes (A). AI tidy (B) not yet |
 | **Brand & location**: logo upload, nearby places, **map card** (flat / 3D) | Left column card | ✅ |
 | **Generated results**: finished reels shared with the team | 4. Generated results | ✅ (4 POC reels published) |
+| **Clean all files** + before / after list with Approve / Reject | Top of "3. What the AI understood" | ✅ (2026-12-03) |
 | **Setup checklist** | Top of left column | ✅ |
 
 Backend files:
@@ -100,6 +101,10 @@ Order of work for each file:
 | 8 | Light & colour | Exposure, contrast, saturation, colour cast | No |
 | 9 | **AI upscale** | **Real-ESRGAN**: photos ×4 (`realesrgan-x4plus`, ~1 min), videos ×2 every frame (`realesr-animevideov3`, ~0.5 s/frame → ~7 min for 18 s). Restores detail, removes WhatsApp blocks / grain. Does not add or remove objects | AI (detail only) |
 | 10 | Final | Resize to long side 1920, light sharpen, original sound kept | No |
+
+**Clean all files** (`POST /projects/:id/clean-all`) queues every analysed file that has no cleaned version or failed last time. Files that are ready, approved or rejected are never overwritten. The page asks for confirmation with the number of Gemini requests first, and each result still needs its own approval. Queued files have their time stamp refreshed every minute, so a long queue is not mistaken for work lost in a restart.
+
+**AI photo cleaning (paid, off by default).** With `CREATIVE_LAB_AI_CLEAN=true`, photos are cleaned by the Gemini image model at 2K (`creativelab/aiClean.ts`): clutter, wires, people and parked two-wheelers removed, light/colour/sky improved, the property unchanged. Original sign pixels are pasted back after aligning. About $0.101 per photo, recorded per returned picture, stopped at `CREATIVE_LAB_AI_BUDGET_USD` (5). "Clean all files" shows the estimate (`GET /projects/:id/clean-all/estimate`) and also redoes unapproved basic photo results. AI failure marks the file failed (no silent basic result). Videos keep the basic clean-up. Results are labelled AI-ENHANCED and need approval. Not yet run against the real API.
 
 If Gemini is busy or out of free requests, clean-up still runs (measured straightening + all non-AI fixes) and says "Clean again later". Results on 3 samples: 464×832 shaky upside-down clip → upright, steady, flicker-free, 1070×1920, crisp; photos clearly sharper with the same building.
 
@@ -149,7 +154,7 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 
 | # | Step | Status | Notes |
 |---|---|---|---|
-| 1A | **Clean-up: safe fixes** | ✅ Done | Section 4.2. Next: a "Clean all files" button |
+| 1A | **Clean-up: safe fixes** | ✅ Done | Section 4.2, including the "Clean all files" button (2026-12-03) |
 | 1B | **Clean-up: AI tidy** | ⏳ Next | Gemini image edit on photos / key frames: remove litter, stains, loose wires, debris, dull sky; **same layout, buildings, plants**; "AI-enhanced" tag. Videos: cleaned key frame → short Veo clip. Needs Gemini billing, or done by hand on the website |
 | — | Brand & location (logo, places, map card) | ✅ Done | Section 4.3 |
 | 2 | **Reference-style finishing → reel G** | ⏳ | Rebuild reel F from **approved cleaned files** in the style of `REFERENCE_REELS.md`: word-by-word subtitles synced to the voice (Whisper timings) with one gold serif key word, one colour grade, logo in/out, map card, clean transitions |
@@ -175,6 +180,7 @@ Open problems: Gemini free limits (20/day; image = 0), two different voices in r
 | POST | `/projects/:id/assets` | Upload a file (queued analysis) |
 | POST | `/assets/:assetId/reanalyze` | Analyze again |
 | DELETE | `/assets/:assetId` | Remove file record |
+| POST | `/projects/:id/clean-all` | Start clean-up for every file that still needs it |
 | POST | `/assets/:assetId/clean` | Start clean-up `{ replan?, orientation? }` |
 | POST | `/assets/:assetId/cleaned/status` | `{ status: APPROVED \| REJECTED \| READY }` |
 | PUT / DELETE | `/projects/:id/logo` | Upload / remove logo |

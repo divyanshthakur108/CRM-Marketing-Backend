@@ -136,6 +136,21 @@ router.post(
   })
 );
 
+router.get(
+  '/projects/:id/clean-all/estimate',
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await creativeLabService.estimateCleanAll(req.params.id));
+  })
+);
+
+/** Clean-up for every file in the project that has no cleaned version yet; each still needs approval. */
+router.post(
+  '/projects/:id/clean-all',
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await creativeLabService.startCleanupAll(req.params.id), 202);
+  })
+);
+
 /** Step 1 clean-up: fix plan (1 Gemini request, reused) + safe ffmpeg fixes. body { replan?: true, orientation?: ok|upside_down|turn_left|turn_right } */
 router.post(
   '/assets/:assetId/clean',

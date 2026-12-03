@@ -412,7 +412,9 @@ Steps 1–6 can run on **free tiers and websites** (via the Chrome extension, as
 5. If Gemini is busy or out of free requests (20/day per model on the free tier), clean-up still runs: measured straightening + basic fixes, with a note to "Clean again" later.
 - API: `POST /admin/creative-lab/assets/:id/clean` `{ replan?, orientation? }` (202, queued, one at a time), `POST /assets/:id/cleaned/status` `{ APPROVED|REJECTED|READY }`.
 - Tested on 3 samples (tilted photo, wide-angle street, upside-down shaky video). Tests: `tests/creativelab_cleanup.test.ts`.
-- **Not yet:** AI clutter removal (1c below), using `cleaned.url` in reel building (step 2 should use approved cleaned files), a "clean all" button.
+- **Clean all files** (added 2026-12-03): one button queues every file that still needs cleaning, with a before / after list for approval (`POST /admin/creative-lab/projects/:id/clean-all`, test `tests/creativelab_clean_all.test.ts`).
+- **AI photo cleaning** (2026-12-03, off by default, `CREATIVE_LAB_AI_CLEAN`): paid Gemini image edit for photos with a spending limit and sign restore; test `tests/creativelab_ai_clean.test.ts`; design in `docs/superpowers/specs/2026-12-03-ai-photo-cleaning-design.md`. Not yet run against the real API.
+- **Not yet:** AI clutter removal for videos (1c below), using `cleaned.url` in reel building (step 2 should use approved cleaned files).
 
 The original plan for this step follows.
 Today the analysis only *describes* problems. Next, it should **fix them before any reel or post uses the file**.

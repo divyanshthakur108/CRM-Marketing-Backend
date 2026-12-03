@@ -16,6 +16,7 @@ import { parseSceneCuts } from '../videolab/analyze.js';
 import { recordGeminiUsage } from '../videolab/cacheModel.js';
 import { renderMapCard } from './mapCardRender.js';
 import { measureTilt, runCleanup } from './cleanup.js';
+import { AI_PHOTO_USD, aiCleanPhoto, aiSpentUsd } from './aiClean.js';
 import {
   AnalysisStep,
   CreativeLabAsset,
@@ -56,6 +57,11 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 let analysisChain: Promise<void> = Promise.resolve();
 // Clean-ups run one at a time too (ffmpeg is CPU heavy)
 let cleanupChain: Promise<void> = Promise.resolve();
+// Files queued or being cleaned by this server. While they wait, their time stamp is refreshed so a long
+// queue ("Clean all files") is not mistaken for work lost in a restart
+const pendingCleanups = new Set<string>();
+const CLEANUP_HEARTBEAT_MS = 60 * 1000;
+let heartbeat: NodeJS.Timeout | undefined;
 
 export class CreativeLabService {
   // ── Projects ──────────────────────────────────────────────────────────────
@@ -267,12 +273,103 @@ export class CreativeLabService {
     if (!doc) throw AppError.notFound('File not found');
     if (doc.status !== 'DONE') throw AppError.conflict('Wait until the AI has analyzed this file');
     if (doc.cleaned && ['QUEUED', 'WORKING'].includes(doc.cleaned.status)) throw AppError.conflict('This file is already being cleaned');
+    if (env.CREATIVE_LAB_AI_CLEAN && doc.kind === 'image' && !(await this.aiBudget()).affordable) {
+      throw AppError.conflict(`AI spending limit of $${env.CREATIVE_LAB_AI_BUDGET_USD} reached`);
+    }
     if (replan) doc.fixPlan = undefined;
     doc.cleaned = { status: 'QUEUED', updatedAt: new Date(), ...(orientation ? { orientationOverride: orientation } : {}) };
     doc.markModified('cleaned');
     await doc.save();
-    cleanupChain = cleanupChain.then(() => this.cleanOne(assetId)).catch(() => undefined);
+    this.queueCleanup(assetId);
     return doc;
+  }
+
+  /** How many more AI photos fit under the spending limit, counting the ones already waiting */
+  private async aiBudget(): Promise<{ spentUsd: number; affordable: number }> {
+    const spentUsd = await aiSpentUsd();
+    const waiting = await CreativeLabAsset.countDocuments({ kind: 'image', 'cleaned.status': { $in: ['QUEUED', 'WORKING'] } });
+    const affordable = Math.max(0, Math.floor((env.CREATIVE_LAB_AI_BUDGET_USD - spentUsd) / AI_PHOTO_USD + 1e-9) - waiting);
+    return { spentUsd, affordable };
+  }
+
+  /** What "Clean all files" would do now. With AI on, unapproved basic photo results are redone too. */
+  private async planCleanAll(projectId: string) {
+    const project = await this.getProjectDoc(projectId);
+    const assets = await CreativeLabAsset.find({ projectId: project._id }).sort({ createdAt: 1, _id: 1 });
+    const ai = env.CREATIVE_LAB_AI_CLEAN;
+    const budget = ai ? await this.aiBudget() : { spentUsd: 0, affordable: 0 };
+    const counts = { alreadyCleaned: 0, inProgress: 0, notAnalyzed: 0 };
+    const todo: ICreativeLabAsset[] = [];
+    let photos = 0;
+    let skippedForBudget = 0;
+    for (const a of assets) {
+      const state = a.cleaned?.status;
+      const redoWithAi = ai && a.kind === 'image' && a.cleaned?.method !== 'ai' && (state === 'READY' || state === 'REJECTED');
+      if (a.status !== 'DONE') counts.notAnalyzed++;
+      else if (state === 'QUEUED' || state === 'WORKING') counts.inProgress++;
+      else if (state && state !== 'FAILED' && !redoWithAi) counts.alreadyCleaned++; // never overwritten
+      else if (ai && a.kind === 'image' && photos >= budget.affordable) skippedForBudget++;
+      else {
+        if (a.kind === 'image') photos++;
+        todo.push(a);
+      }
+    }
+    return { ai, todo, photos: ai ? photos : 0, skippedForBudget, counts, spentUsd: budget.spentUsd };
+  }
+
+  public async estimateCleanAll(projectId: string) {
+    const p = await this.planCleanAll(projectId);
+    return {
+      ai: p.ai,
+      files: p.todo.length,
+      photos: p.photos,
+      videos: p.todo.filter((a) => a.kind === 'video').length,
+      aiChecks: p.todo.filter((a) => !a.fixPlan).length,
+      skippedForBudget: p.skippedForBudget,
+      estimatedUsd: Math.round(p.photos * AI_PHOTO_USD * 100) / 100,
+      spentUsd: p.spentUsd,
+      capUsd: env.CREATIVE_LAB_AI_BUDGET_USD,
+    };
+  }
+
+  /** Queues every file of a project that still needs cleaning. */
+  public async startCleanupAll(
+    projectId: string
+  ): Promise<{ queued: number; aiChecks: number; alreadyCleaned: number; inProgress: number; notAnalyzed: number; skippedForBudget?: number }> {
+    const p = await this.planCleanAll(projectId);
+    const aiChecks = p.todo.filter((a) => !a.fixPlan).length;
+    for (const a of p.todo) await this.startCleanup(String(a._id), false, a.cleaned?.orientationOverride);
+    return { queued: p.todo.length, aiChecks, ...p.counts, ...(p.ai ? { skippedForBudget: p.skippedForBudget } : {}) };
+  }
+
+  private queueCleanup(assetId: string): void {
+    pendingCleanups.add(assetId);
+    if (!heartbeat) {
+      heartbeat = setInterval(() => void this.touchPendingCleanups().catch(() => undefined), CLEANUP_HEARTBEAT_MS);
+      heartbeat.unref();
+    }
+    cleanupChain = cleanupChain
+      .then(() => this.cleanOne(assetId))
+      .catch(() => undefined)
+      .finally(() => {
+        pendingCleanups.delete(assetId);
+        if (!pendingCleanups.size) {
+          clearInterval(heartbeat);
+          heartbeat = undefined;
+        }
+      });
+  }
+
+  private async touchPendingCleanups(): Promise<void> {
+    await CreativeLabAsset.updateMany(
+      { _id: { $in: [...pendingCleanups] }, 'cleaned.status': { $in: ['QUEUED', 'WORKING'] } },
+      { $set: { 'cleaned.updatedAt': new Date() } }
+    );
+  }
+
+  /** Resolves when every clean-up queued so far has finished */
+  public waitForCleanups(): Promise<void> {
+    return cleanupChain;
   }
 
   public async setCleanedStatus(assetId: string, status: 'APPROVED' | 'REJECTED' | 'READY'): Promise<ICreativeLabAsset> {
@@ -338,6 +435,28 @@ export class CreativeLabService {
       // Orientation chosen by hand on the page beats the AI's answer
       const override = (doc.cleaned as { orientationOverride?: FixPlan['orientation'] } | undefined)?.orientationOverride;
       if (override) plan = { ...plan, orientation: override };
+      if (env.CREATIVE_LAB_AI_CLEAN && doc.kind === 'image') {
+        // AI cleaning replaces the basic fixes; if it fails the file says so (no silent basic fallback)
+        let upright = await sharp(input).rotate().toBuffer();
+        if (plan.orientation !== 'ok') upright = await sharp(upright).rotate({ upside_down: 180, turn_left: -90, turn_right: 90 }[plan.orientation]).toBuffer();
+        const result = await aiCleanPhoto({ assetId, image: await sharp(upright).jpeg({ quality: 95 }).toBuffer(), clutter: plan.clutter || [] });
+        const key = `creative-lab/cleaned/${crypto.randomUUID()}.jpg`;
+        const stored = await defaultStorage.upload({ buffer: result.buffer, filename: 'cleaned.jpg', mimetype: 'image/jpeg' }, 'creative-lab/cleaned', key);
+        await set({
+          ...(override ? { orientationOverride: override } : {}),
+          status: 'READY',
+          method: 'ai',
+          costUsd: result.costUsd,
+          key,
+          url: stored.url,
+          width: result.width,
+          height: result.height,
+          previewThumb: `data:image/jpeg;base64,${(await sharp(result.buffer).resize(320, 320, { fit: 'inside' }).jpeg({ quality: 70 }).toBuffer()).toString('base64')}`,
+          fixes: result.fixes,
+          ms: Date.now() - started,
+        });
+        return;
+      }
       // Measure tilt on upright frames
       if (plan.orientation !== 'ok') {
         const turn = { upside_down: 180, turn_left: -90, turn_right: 90 }[plan.orientation];

@@ -103,6 +103,9 @@ export interface CleanedVersion {
   fixes?: string[];
   /** Orientation picked by hand on the page (beats the AI's answer) */
   orientationOverride?: 'ok' | 'upside_down' | 'turn_left' | 'turn_right';
+  /** 'ai' = made by the paid image model (shown as AI-ENHANCED); absent = basic fixes */
+  method?: 'ai';
+  costUsd?: number;
   error?: string;
   ms?: number;
   updatedAt?: Date;
@@ -194,6 +197,13 @@ const assetSchema = new Schema<ICreativeLabAsset>(
   { timestamps: true }
 );
 assetSchema.index({ projectId: 1, createdAt: 1 });
+
+/** One row per picture the paid image API returned (for the spending limit) */
+const aiSpendSchema = new Schema(
+  { assetId: { type: Schema.Types.ObjectId, ref: 'CreativeLabAsset', required: true }, usd: { type: Number, required: true }, model: String },
+  { timestamps: true, suppressReservedKeysWarning: true }
+);
+export const CreativeLabAiSpend = labDb.model<{ assetId: Types.ObjectId; usd: number; model?: string }>('CreativeLabAiSpend', aiSpendSchema);
 
 export const CreativeLabProject = labDb.model<ICreativeLabProject>('CreativeLabProject', projectSchema);
 export const CreativeLabAsset = labDb.model<ICreativeLabAsset>('CreativeLabAsset', assetSchema);

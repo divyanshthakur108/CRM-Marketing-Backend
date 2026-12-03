@@ -31,6 +31,9 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(['gemini', 'none']).default('gemini'),
   GEMINI_TEXT_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_IMAGE_MODEL: z.string().default('gemini-3.1-flash-image'),
+  // Creative Lab AI photo cleaning (paid): off unless switched on; total spend stops at the cap
+  CREATIVE_LAB_AI_CLEAN: z.boolean().default(false),
+  CREATIVE_LAB_AI_BUDGET_USD: z.coerce.number().default(5),
   IMAGE_TO_IMAGE_PROVIDER: z.enum(['fal', 'replicate', 'gemini', 'local', 'auto']).default('auto'),
   FAL_KEY: z.string().optional().default(''),
   REPLICATE_API_TOKEN: z.string().optional().default(''),
@@ -88,6 +91,8 @@ const parseEnv = () => {
     AI_PROVIDER: process.env.AI_PROVIDER === 'mock' ? 'none' : ((process.env.AI_PROVIDER as 'gemini' | 'none') || 'gemini'),
     GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite',
     GEMINI_IMAGE_MODEL: process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image',
+    CREATIVE_LAB_AI_CLEAN: /^(1|true|on)$/i.test(process.env.CREATIVE_LAB_AI_CLEAN || ''),
+    CREATIVE_LAB_AI_BUDGET_USD: process.env.CREATIVE_LAB_AI_BUDGET_USD ? parseFloat(process.env.CREATIVE_LAB_AI_BUDGET_USD) : 5,
     IMAGE_TO_IMAGE_PROVIDER: (process.env.IMAGE_TO_IMAGE_PROVIDER as 'fal' | 'replicate' | 'gemini' | 'local' | 'auto') || 'auto',
     FAL_KEY: process.env.FAL_KEY || '',
     REPLICATE_API_TOKEN: process.env.REPLICATE_API_TOKEN || '',
