@@ -211,6 +211,40 @@ describe('Creative Lab: AI photo cleaning', () => {
     expect(editor).not.toHaveBeenCalled();
   }, 120_000);
 
+  describe('a photo tidied by hand on the Gemini website', () => {
+    const attach = (id: unknown, file: Buffer) =>
+      request(app).post(`/api/v1/admin/creative-lab/assets/${id}/cleaned/upload`).set(auth()).attach('file', file, { filename: 'tidied.png', contentType: 'image/png' });
+    const tidied = async (scale = 0.95) => sharp(await brightenAndScramble({ image: await original(), mimeType: 'image/jpeg', prompt: '' })).resize(Math.round(W * scale), Math.round(H * scale)).png().toBuffer();
+
+    it('is attached for approval, labelled AI-ENHANCED, free, with signs restored', async () => {
+      env.CREATIVE_LAB_AI_CLEAN = false;
+      signs([signBox]);
+      const a = await photo((await project())._id, { cleaned: { status: 'READY', url: 'basic' } });
+      const res = await attach(a._id, await tidied());
+      expect(res.status).toBe(201);
+      const done = await read(a._id);
+      keys.push(done.cleaned!.key!);
+      expect(done.cleaned).toMatchObject({ status: 'READY', method: 'ai', costUsd: 0, width: 608, height: 456 });
+      expect(done.cleaned?.fixes?.join(' ')).toMatch(/AI-ENHANCED.*by hand/);
+      expect(await regionDiff(await original(), await output(done), SIGN)).toBeLessThan(35);
+      expect(done.url).toBe(a.url);
+      expect(editor).not.toHaveBeenCalled();
+      expect(await CreativeLabAiSpend.countDocuments()).toBe(0);
+    });
+
+    it('is refused when it is another shape, not a picture, or would replace an approved one', async () => {
+      signs([]);
+      const p = await project();
+      const a = await photo(p._id);
+      const square = await sharp({ create: { width: 400, height: 400, channels: 3, background: '#555' } }).png().toBuffer();
+      expect((await attach(a._id, square)).body.error?.message ?? (await attach(a._id, square)).text).toMatch(/shape/i);
+      expect((await attach(a._id, Buffer.from('not a picture'))).status).toBe(400);
+      const approved = await photo(p._id, { cleaned: { status: 'APPROVED', url: 'keep' } });
+      expect((await attach(approved._id, await tidied())).status).toBe(409);
+      expect((await read(approved._id)).cleaned?.url).toBe('keep');
+    });
+  });
+
   it('never reaches the real paid API from tests', async () => {
     signs([]);
     setPhotoEditorOverride(null);

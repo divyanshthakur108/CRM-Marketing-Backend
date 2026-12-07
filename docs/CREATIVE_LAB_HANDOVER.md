@@ -1,6 +1,6 @@
 # Creative Lab: handover (start here)
 
-**Status: 2026-11-27.** Branch `feature/creative-lab-poc-lakshay` in both repos (`CRM-Marketing-Backend`, `CRM-Marketing-Frontend`).
+**Status: 2026-12-03.** Branch `feature/creative-lab-poc-lakshay` in both repos (`CRM-Marketing-Backend`, `CRM-Marketing-Frontend`).
 This file is the single entry point: what Creative Lab is, how to run it, what is built, how each part works, which AI is used where, the rules, and the plan. Deeper detail lives in the linked docs.
 
 | Read next | For |
@@ -56,7 +56,9 @@ Page: `CRM-Marketing-Frontend/src/pages/AdminCreativeLabPage.tsx`. Backend modul
 |---|---|---|
 | Test project + typed info → **facts (brief)** | 1. Project | ✅ |
 | Upload photos / videos → **knowledge card** per file (what's in it, shots, quality, best uses) | 2. Upload, 3. What the AI understood | ✅ |
-| **Clean-up** per file: before / after, approve | File detail → "Clean-up (step 1)" | ✅ safe fixes (A). AI tidy (B) not yet |
+| **Clean-up** per file: before / after, approve | File detail → "Clean-up (step 1)" | ✅ safe fixes (A). AI tidy (B): see the next two rows and section 4.2 |
+| **Attach AI-tidied photo** (made by hand on the Gemini website) | File detail → "Clean-up (step 1)", photos only | ✅ (2026-12-03) |
+| **AI photo cleaning through the paid API** | "Clean up" / "Clean all files" | Built, **off by default**, not yet run against the real API |
 | **Brand & location**: logo upload, nearby places, **map card** (flat / 3D) | Left column card | ✅ |
 | **Generated results**: finished reels shared with the team | 4. Generated results | ✅ (4 POC reels published) |
 | **Clean all files** + before / after list with Approve / Reject | Top of "3. What the AI understood" | ✅ (2026-12-03) |
@@ -75,7 +77,7 @@ Backend files:
 | `src/scripts/publishCreativeLabResults.ts` | `npm run creative-lab:publish`: puts finished reels from `poc/creative-lab/results.json` on the page |
 | `scripts/setup-realesrgan.sh` | `npm run setup:realesrgan` |
 
-Tests: `tests/creativelab_knowledge.test.ts`, `tests/creativelab_cleanup.test.ts` (`npx vitest run tests/creativelab_*`). Note: 3 older tests (`videolab_render_integration`, `showcase_poster`, `videolab_library`) already failed before this work.
+Tests: `tests/creativelab_knowledge.test.ts`, `tests/creativelab_cleanup.test.ts` (`npx vitest run tests/creativelab_*`). Full suite on 2026-12-03: 468 of 469 passed; the one failure is older (showcase_poster, long project name wraps to 3 lines). Tests and the E2E server import `src/utils/testIsolation.ts` first: it blanks outside-service keys from `.env`, uses test-only database and login values, and refuses network connections that leave the machine (only the MongoMemoryServer download host is allowed). So `npm test` can no longer spend paid API credits (before this, it called the real Fal.ai API when FAL_KEY was set).
 
 ---
 
@@ -103,6 +105,10 @@ Order of work for each file:
 | 10 | Final | Resize to long side 1920, light sharpen, original sound kept | No |
 
 **Clean all files** (`POST /projects/:id/clean-all`) queues every analysed file that has no cleaned version or failed last time. Files that are ready, approved or rejected are never overwritten. The page asks for confirmation with the number of Gemini requests first, and each result still needs its own approval. Queued files have their time stamp refreshed every minute, so a long queue is not mistaken for work lost in a restart.
+
+**Attach AI-tidied photo (free, by hand).** `POST /assets/:assetId/cleaned/upload` takes a photo edited on the Gemini website and makes it the file's cleaned version: photos only, refused if the shape differs from the original, original sign lettering put back where possible, labelled AI-ENHANCED, status "check" until approved. An approved version must be undone before it can be replaced. The original is never overwritten. Test: `tests/creativelab_ai_clean.test.ts`.
+
+**Website AI tidy, batch 1 (2026-12-03).** Tried on villa frames and 1 photo on the Gemini website (free tier), with one redo each for v1, v2 and v4. **Result: originals kept.** v1 erased dark plaster patches and two wall points; v2 added panelling inside a window and left clutter; v4 guessed the railing behind a removed ladder and added slab marks; v3 was kept as original by decision; the extra photo (p5) shows a different property and is excluded from reel G. Nothing from this batch was approved or attached. Lesson: compare every AI edit closely; when the property changes, keep the original.
 
 **AI photo cleaning (paid, off by default).** With `CREATIVE_LAB_AI_CLEAN=true`, photos are cleaned by the Gemini image model at 2K (`creativelab/aiClean.ts`): clutter, wires, people and parked two-wheelers removed, light/colour/sky improved, the property unchanged. Original sign pixels are pasted back after aligning. About $0.101 per photo, recorded per returned picture, stopped at `CREATIVE_LAB_AI_BUDGET_USD` (5). "Clean all files" shows the estimate (`GET /projects/:id/clean-all/estimate`) and also redoes unapproved basic photo results. AI failure marks the file failed (no silent basic result). Videos keep the basic clean-up. Results are labelled AI-ENHANCED and need approval. Not yet run against the real API.
 
@@ -155,10 +161,10 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 | # | Step | Status | Notes |
 |---|---|---|---|
 | 1A | **Clean-up: safe fixes** | ✅ Done | Section 4.2, including the "Clean all files" button (2026-12-03) |
-| 1B | **Clean-up: AI tidy** | ⏳ Next | Gemini image edit on photos / key frames: remove litter, stains, loose wires, debris, dull sky; **same layout, buildings, plants**; "AI-enhanced" tag. Videos: cleaned key frame → short Veo clip. Needs Gemini billing, or done by hand on the website |
+| 1B | **Clean-up: AI tidy** | ✅ Closed 2026-12-03, with limits (originals kept for batch 1; video AI tidy not built; paid API not run) | Gemini image edit on photos / key frames: remove litter, stains, loose wires, debris, dull sky; **same layout, buildings, plants**; "AI-enhanced" tag. Videos: cleaned key frame → short Veo clip. Needs Gemini billing, or done by hand on the website |
 | — | Brand & location (logo, places, map card) | ✅ Done | Section 4.3 |
-| 2 | **Reference-style finishing → reel G** | ⏳ | Rebuild reel F from **approved cleaned files** in the style of `REFERENCE_REELS.md`: word-by-word subtitles synced to the voice (Whisper timings) with one gold serif key word, one colour grade, logo in/out, map card, clean transitions |
-| 3 | One voice for Sardar ji, in 3–4 settings | ⏳ | More Veo clips in his own voice, or voice conversion; same presenter image every project |
+| 2 | **Reference-style finishing → reel G** | ✅ Closed 2026-12-04, with limits | Voiced interiors reel approved (30.5 s, Gemini TTS Puck), plus a dark-and-gold sample; hand-built, not published. Carried forward: fact screens, map card, logo / end card, music, publishing next to reel F, use of approved cleaned files |
+| 3 | One voice for Sardar ji, in 3–4 settings | ⏳ In progress | Standard voice chosen: Gemini TTS Puck; config, 4 setting scripts and one test take made (2026-12-04). Pending: listening approval, presenter clips in 4 settings, Punjabi lip sync |
 | 4 | Image first, then video, for AI shots | ⏳ | Approve the AI image (cheap) before animating it (Veo / Kling) |
 | 5 | 3 formats end to end | ⏳ | Presenter walkthrough (like ref R5), project update (R2) or milestone teaser (R3), cinematic real-footage tour |
 | 6 | Free testing round | ⏳ | Record tool, cost, time, retries, "building unchanged?" per shot |
@@ -183,6 +189,7 @@ Open problems: Gemini free limits (20/day; image = 0), two different voices in r
 | POST | `/projects/:id/clean-all` | Start clean-up for every file that still needs it |
 | POST | `/assets/:assetId/clean` | Start clean-up `{ replan?, orientation? }` |
 | POST | `/assets/:assetId/cleaned/status` | `{ status: APPROVED \| REJECTED \| READY }` |
+| POST | `/assets/:assetId/cleaned/upload` | Attach a photo tidied by hand (field `file`), waits for approval |
 | PUT / DELETE | `/projects/:id/logo` | Upload / remove logo |
 | PUT | `/projects/:id/places` | Save nearby places |
 | GET | `/projects/:id/map-card/prompt?style=` | Prompt for the website route |
