@@ -61,7 +61,8 @@ describe('narration settings and filters (no paid calls)', () => {
   it('duck: the clip sound is lowered by the narration (sidechain)', () => {
     const f = narrationMixFilter('duck', 0);
     expect(f).not.toContain('adelay');
-    expect(f).toContain('asplit=2[n][sc]');
+    expect(f).toContain('asplit=2[n][sc0]');
+    expect(f).toContain('[sc0]apad[sc]'); // the clip sound must not stop when the narration ends
     expect(f).toContain('[0:a][sc]sidechaincompress=');
     expect(f).toContain('[low][n]amix=');
   });

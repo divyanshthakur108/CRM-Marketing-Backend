@@ -72,7 +72,9 @@ export function narrationMixFilter(mode: ClipAudioMode, startOffsetSeconds: numb
   if (mode === 'mute') return [`${voice}[n]`, `[0:a]volume=0[z]`, `[z][n]${mix}`].join(';');
   if (mode === 'duck') {
     return [
-      `${voice},asplit=2[n][sc]`,
+      `${voice},asplit=2[n][sc0]`,
+      // padded with silence: otherwise the clip sound would stop when the (shorter) narration ends
+      `[sc0]apad[sc]`,
       `[0:a][sc]sidechaincompress=threshold=0.02:ratio=6:attack=20:release=300[low]`,
       `[low][n]${mix}`,
     ].join(';');
