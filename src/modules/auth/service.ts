@@ -23,6 +23,7 @@ import {
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
+import { verifyGoogleIdToken } from './googleVerify.js';
 
 export interface PopulatedMembership {
   _id: unknown;
@@ -234,11 +235,23 @@ export class AuthService {
   /**
    * Google OAuth session handler (production OAuth or simulated workflow)
    */
-  public async googleLogin(input: GoogleLoginInput, deviceInfo?: string): Promise<AuthResponse> {
-    const email = (input.email || 'google.user@realcrm.in').toLowerCase();
-    const fullName = input.name || 'Google Workspace User';
+  public async googleLogin(
+    input: GoogleLoginInput,
+    deviceInfo?: string,
+    verify: typeof verifyGoogleIdToken = verifyGoogleIdToken
+  ): Promise<AuthResponse> {
+    if (!env.GOOGLE_CLIENT_ID) {
+      throw new AppError(503, 'GOOGLE_LOGIN_NOT_CONFIGURED', 'Google sign-in is not set up on this server.');
+    }
+    // Who the caller is comes from Google's verified token, never from the request body
+    const identity = await verify(input.idToken, env.GOOGLE_CLIENT_ID);
+    const email = identity.email;
+    const fullName = identity.name || email.split('@')[0];
 
     let user = await User.findOne({ email });
+    if (user && user.status === 'disabled') {
+      throw AppError.forbidden('This account has been disabled.', 'ACCOUNT_DISABLED');
+    }
     let organization: IOrganization | null = null;
     let membership: IMembership | PopulatedMembership | null = null;
 

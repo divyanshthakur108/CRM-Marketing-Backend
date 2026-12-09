@@ -26,10 +26,9 @@ export const loginSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginSchema>;
 
+// The identity comes only from the verified idToken. An email or name in the body is not accepted.
 export const googleLoginSchema = z.object({
-  idToken: z.string().optional(),
-  email: z.string().email().optional(),
-  name: z.string().optional(),
+  idToken: z.string().min(1, 'Google sign-in token is required'),
   organizationName: z.string().optional(),
 });
 export type GoogleLoginInput = z.infer<typeof googleLoginSchema>;

@@ -2,6 +2,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { z } from 'zod';
+import { INSECURE_DEFAULTS, assertSecretsSafe } from './secretGuard.js';
 
 // Ensure environment variables are loaded
 const candidateEnvPaths = [
@@ -26,6 +27,8 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
   CLIENT_URL: z.string().default('http://localhost:5173'),
   CORS_ORIGIN: z.string().optional(),
+  // Google sign-in: the OAuth client id the ID token must have been issued for. Unset = Google sign-in is off.
+  GOOGLE_CLIENT_ID: z.string().optional().default(''),
   GEMINI_API_KEY: z.string().optional().default(''),
   // 'none' turns AI off; requests then fail with a clear "not configured" error
   AI_PROVIDER: z.enum(['gemini', 'none']).default('gemini'),
@@ -58,13 +61,13 @@ const envSchema = z.object({
   ELEVENLABS_MODEL_ID: z.string().default('eleven_multilingual_v2'),
   GENERATION_LEAD_DAYS: z.coerce.number().default(7),
   META_ADAPTER: z.enum(['mock', 'meta']).default('mock'),
-  ENCRYPTION_KEY: z.string().default('realcrm_secure_token_encryption_key_32_bytes_len_2026'),
-  JWT_SECRET: z.string().default('realcrm_enterprise_jwt_access_secret_key_2026_xyz'),
-  JWT_REFRESH_SECRET: z.string().default('realcrm_enterprise_jwt_refresh_secret_key_2026_abc'),
+  ENCRYPTION_KEY: z.string().default(INSECURE_DEFAULTS.ENCRYPTION_KEY),
+  JWT_SECRET: z.string().default(INSECURE_DEFAULTS.JWT_SECRET),
+  JWT_REFRESH_SECRET: z.string().default(INSECURE_DEFAULTS.JWT_REFRESH_SECRET),
   JWT_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   ADMIN_EMAIL: z.string().email().default('admin@realcrm.in'),
-  ADMIN_PASSWORD: z.string().min(8).default('AdminPassword123!'),
+  ADMIN_PASSWORD: z.string().min(8).default(INSECURE_DEFAULTS.ADMIN_PASSWORD),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().optional(),
   SMTP_USER: z.string().optional(),
@@ -92,6 +95,7 @@ const parseEnv = () => {
     MONGODB_URI: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/real_estate_ai_crm',
     CLIENT_URL: process.env.CLIENT_URL || process.env.CORS_ORIGIN || 'http://localhost:5173',
     CORS_ORIGIN: process.env.CORS_ORIGIN,
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
     // Legacy value 'mock' is treated as 'none': there is no fake AI mode any more
     AI_PROVIDER: process.env.AI_PROVIDER === 'mock' ? 'none' : ((process.env.AI_PROVIDER as 'gemini' | 'none') || 'gemini'),
@@ -119,14 +123,14 @@ const parseEnv = () => {
     ELEVENLABS_MODEL_ID: process.env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2',
     GENERATION_LEAD_DAYS: process.env.GENERATION_LEAD_DAYS ? parseInt(process.env.GENERATION_LEAD_DAYS, 10) : 7,
     META_ADAPTER: (process.env.META_ADAPTER as 'mock' | 'meta') || 'mock',
-    ENCRYPTION_KEY: process.env.ENCRYPTION_KEY || 'realcrm_secure_token_encryption_key_32_bytes_len_2026',
-    JWT_SECRET: process.env.JWT_SECRET || 'realcrm_enterprise_jwt_access_secret_key_2026_xyz',
+    ENCRYPTION_KEY: process.env.ENCRYPTION_KEY || INSECURE_DEFAULTS.ENCRYPTION_KEY,
+    JWT_SECRET: process.env.JWT_SECRET || INSECURE_DEFAULTS.JWT_SECRET,
     JWT_REFRESH_SECRET:
-      process.env.JWT_REFRESH_SECRET || 'realcrm_enterprise_jwt_refresh_secret_key_2026_abc',
+      process.env.JWT_REFRESH_SECRET || INSECURE_DEFAULTS.JWT_REFRESH_SECRET,
     JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '15m',
     JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
     ADMIN_EMAIL: process.env.ADMIN_EMAIL || 'admin@realcrm.in',
-    ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || 'AdminPassword123!',
+    ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || INSECURE_DEFAULTS.ADMIN_PASSWORD,
     SMTP_HOST: process.env.SMTP_HOST,
     SMTP_PORT: process.env.SMTP_PORT,
     SMTP_USER: process.env.SMTP_USER,
@@ -152,6 +156,16 @@ const parseEnv = () => {
       console.error(` - ${issue.path.join('.')}: ${issue.message}`);
     });
     process.exit(1);
+  }
+
+  const insecure = assertSecretsSafe(result.data.NODE_ENV, {
+    JWT_SECRET: result.data.JWT_SECRET,
+    JWT_REFRESH_SECRET: result.data.JWT_REFRESH_SECRET,
+    ENCRYPTION_KEY: result.data.ENCRYPTION_KEY,
+    ADMIN_PASSWORD: result.data.ADMIN_PASSWORD,
+  });
+  if (insecure.length > 0 && result.data.NODE_ENV === 'development') {
+    console.warn(`⚠️  Insecure secrets in use (development only): ${insecure.join('; ')}. Production will refuse to start with these.`);
   }
 
   return result.data;
