@@ -27,6 +27,21 @@ export const VIDSTAB_SMOOTHING = 10;
 export const STYLE_GRADE_HERITAGE = 'eq=saturation=1.03:contrast=1.02,colorbalance=rs=0.02:gs=0.01:bs=-0.02';
 export const STYLE_GRADE_HIGH_GROWTH = 'eq=saturation=1.04:contrast=1.04,colorbalance=rs=-0.01:gs=0.01:bs=0.02';
 
+/** Filter graph that levels the music, fades it in/out and ducks it under the speech (same as before, now testable) */
+export function musicMixFilter(volume: number, fadeOutStart: string): string {
+  return [
+    `[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${volume},afade=t=in:d=0.8,afade=t=out:st=${fadeOutStart}:d=1.5[m]`,
+    `[0:a]asplit=2[voice][sc]`,
+    `[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]`,
+    `[voice][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`,
+  ].join(';');
+}
+
+/** Cuts the track so it starts at `offsetSeconds`. Done BEFORE looping, so every repeat starts at that point. */
+export function musicTrimArgs(inputPath: string, offsetSeconds: number, outputPath: string): string[] {
+  return ['-ss', offsetSeconds.toFixed(3), '-i', inputPath, '-vn', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', outputPath];
+}
+
 let _hasVidstabCached: boolean | null = null;
 export async function checkFfmpegHasVidstab(): Promise<boolean> {
   if (_hasVidstabCached !== null) return _hasVidstabCached;
@@ -476,16 +491,18 @@ export async function renderRecipeWithFfmpeg(
   const preLoudnorm = path.join(workDir, 'pre_loudnorm.mp4');
   if (musicPath && recipe.music) {
     const fadeOutStart = Math.max(0, totalDuration - 1.5).toFixed(2);
-    await run(`Add music at ${Math.round(recipe.music.volume * 100)}% volume, ducked under speech`, [
+    // Start offset: cut the track first, then loop the cut piece, so each repeat begins at the chosen second
+    const startOffset = recipe.music.startOffset ?? 0;
+    let loopSource = musicPath;
+    if (startOffset > 0) {
+      loopSource = path.join(workDir, 'music_start.wav');
+      await run(`Start music at ${startOffset}s`, musicTrimArgs(musicPath, startOffset, loopSource));
+    }
+    await run(`Add music at ${Math.round(recipe.music.volume * 100)}% volume${startOffset > 0 ? `, from ${startOffset}s` : ''}, ducked under speech`, [
       '-i', withEndCard,
-      '-stream_loop', '-1', '-i', musicPath,
+      '-stream_loop', '-1', '-i', loopSource,
       '-filter_complex',
-      [
-        `[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${recipe.music.volume},afade=t=in:d=0.8,afade=t=out:st=${fadeOutStart}:d=1.5[m]`,
-        `[0:a]asplit=2[voice][sc]`,
-        `[m][sc]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[duck]`,
-        `[voice][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`,
-      ].join(';'),
+      musicMixFilter(recipe.music.volume, fadeOutStart),
       '-map', '0:v', '-map', '[a]', '-t', totalDuration.toFixed(2),
       '-c:v', 'copy', ...AUDIO_CODEC,
       preLoudnorm,

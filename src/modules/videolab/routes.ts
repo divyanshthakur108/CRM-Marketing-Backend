@@ -15,6 +15,7 @@ import { getTodayGeminiUsage } from './cacheModel.js';
 import { searchShots, getContentMemoryStats } from './memorySearch.js';
 import { analyzePhotos } from './photoAnalysis.js';
 import { LAB_ASSET_KEY } from './service.js';
+import { deleteMusicTrack, listMusicTracks, registerMusicTrack } from './musicLibrary.js';
 
 /**
  * Admin Video Lab: test the video-editing pipeline with uploaded files and typed details,
@@ -99,7 +100,8 @@ const shotSchema = z.object({
   reason: z.string().max(300).default(''),
 });
 
-const createRendersSchema = z.object({
+export const createRendersSchema = z
+  .object({
   clips: z
     .array(
       z.object({
@@ -115,6 +117,10 @@ const createRendersSchema = z.object({
     .max(5),
   logoKey: assetKey.optional(),
   musicKey: assetKey.optional(),
+  /** 0-1. Left out = each variant keeps its own preset level */
+  musicVolume: z.number().min(0).max(1).optional(),
+  /** Seconds into the track; checked against the real track length when the render is created */
+  musicStartOffset: z.number().min(0).max(3600).optional(),
   facts: z.object({
     orgName: z.string().trim().min(1, 'Org name is required').max(80),
     projectName: z.string().trim().min(1, 'Project name is required').max(80),
@@ -144,7 +150,13 @@ const createRendersSchema = z.object({
       })).min(1).max(MAX_VARIANTS),
     ])
     .default(1),
-});
+  })
+  .superRefine((value, ctx) => {
+    // a level or a start point only means something when a track is chosen
+    if (!value.musicKey && (value.musicVolume !== undefined || value.musicStartOffset !== undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['musicKey'], message: 'Choose a music track before setting its volume or start point' });
+    }
+  });
 
 router.post(
   '/assets',
@@ -247,6 +259,43 @@ router.get(
   '/renders/:id',
   asyncHandler(async (req: Request, res: Response) => {
     sendSuccess(res, await videoLabService.getRender(req.params.id));
+  })
+);
+
+const registerTrackSchema = z.object({
+  key: assetKey,
+  title: z.string().trim().min(1).max(80),
+  mood: z.string().trim().max(40).optional(),
+  licence: z.object({
+    source: z.string().trim().min(1, 'Say where the track comes from').max(160),
+    type: z.string().trim().min(1, 'Say which licence it is under').max(80),
+    url: z.string().trim().url().max(300).optional(),
+  }),
+});
+
+/** Background-music library. An empty list is a normal answer: tracks are added only with a licence. */
+router.get(
+  '/music-library',
+  asyncHandler(async (_req: Request, res: Response) => {
+    sendSuccess(res, await listMusicTracks());
+  })
+);
+
+/** Adds an already-uploaded audio file (POST /assets?folder=library) to the library, with its licence */
+router.post(
+  '/music-library',
+  validate({ body: registerTrackSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const track = await registerMusicTrack(req.body as z.infer<typeof registerTrackSchema>, req.user!.userId);
+    sendSuccess(res, track, 201);
+  })
+);
+
+router.delete(
+  '/music-library/:id',
+  asyncHandler(async (req: Request, res: Response) => {
+    await deleteMusicTrack(req.params.id);
+    sendSuccess(res, { deleted: true });
   })
 );
 

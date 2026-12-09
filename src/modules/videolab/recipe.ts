@@ -116,6 +116,10 @@ export interface LabInput {
   clips: LabClip[];
   logoKey?: string;
   musicKey?: string;
+  /** Music level 0-1. Not sent = each variant keeps its own preset level (0.22 / 0.16 / 0.30) */
+  musicVolume?: number;
+  /** Seconds into the track where the music starts (applied before the loop). Not sent = from the start */
+  musicStartOffset?: number;
   facts: LabFacts;
   captions: { language: CaptionLanguage; source?: CaptionSource; lines: string[]; keywords?: string[] };
   editing?: EditingMode;
@@ -178,7 +182,7 @@ export interface EditRecipe {
     rera?: string;
     logoKey?: string;
   };
-  music: { key: string; volume: number } | null;
+  music: { key: string; volume: number; startOffset?: number } | null;
 }
 
 /** End-card colours per template (from the existing style presets) */
@@ -350,6 +354,10 @@ function assembleVariants(
       });
     }
 
+    // the person's level wins; otherwise the variant keeps its own preset, so old requests render exactly as before
+    const musicVolume = input.musicVolume ?? preset.musicVolume;
+    const musicStartOffset = input.musicStartOffset ?? 0;
+
     const hasCaptions = source === 'speech' ? cuts.some((c) => c.cues?.length) : lines.length > 0;
     const labelParts = [
       `Variant ${String.fromCharCode(65 + index)}`,
@@ -362,7 +370,7 @@ function assembleVariants(
             : null,
       hasCaptions ? `${captionStyleLabel(effectiveCaptionStyle)} ${source === 'speech' ? 'speech ' : ''}captions` : null,
       preset.template === 'HERITAGE_LUXURY' ? 'Heritage end card' : 'High-Growth end card',
-      input.musicKey ? `music ${Math.round(preset.musicVolume * 100)}%` : null,
+      input.musicKey ? `music ${Math.round(musicVolume * 100)}%` : null,
     ].filter(Boolean);
 
     const hookEnabled = input.creatorStyle?.hookText !== false;
@@ -420,7 +428,9 @@ function assembleVariants(
         ...(facts.rera ? { rera: facts.rera } : {}),
         ...(input.logoKey ? { logoKey: input.logoKey } : {}),
       },
-      music: input.musicKey ? { key: input.musicKey, volume: preset.musicVolume } : null,
+      music: input.musicKey
+        ? { key: input.musicKey, volume: musicVolume, ...(musicStartOffset > 0 ? { startOffset: musicStartOffset } : {}) }
+        : null,
     };
   });
 }

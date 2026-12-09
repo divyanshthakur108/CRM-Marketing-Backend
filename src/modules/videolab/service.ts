@@ -11,6 +11,7 @@ import { recordRenderContentMemory } from './memoryModel.js';
 import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { validateFileSignature } from '../../utils/fileSignature.js';
 import { probeMedia } from '../../utils/ffmpeg.js';
+import { assertMusicStartOffset } from './musicLibrary.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 
@@ -115,6 +116,18 @@ export class VideoLabService {
     const keys = [...input.clips.map((c) => c.key), input.logoKey, input.musicKey].filter(Boolean) as string[];
     for (const key of keys) {
       if (!LAB_ASSET_KEY.test(key)) throw AppError.badRequest(`Not a Video Lab file: ${key}`);
+    }
+
+    // The start point must lie inside the track: check the real length before anything is queued
+    if (input.musicKey && (input.musicStartOffset ?? 0) > 0) {
+      let trackSeconds: number | undefined;
+      try {
+        const local = await defaultStorage.ensureLocal(input.musicKey);
+        trackSeconds = (await probeMedia(local)).durationSeconds;
+      } catch (err) {
+        logger.warn({ err, key: input.musicKey }, 'Video Lab: could not read the music track length');
+      }
+      assertMusicStartOffset(input.musicStartOffset!, trackSeconds);
     }
 
     const recipes = await buildVariantsWithDirector(input, variants);

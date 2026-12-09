@@ -286,11 +286,24 @@ renderRecipeWithFfmpeg()  →  reel.mp4 + poster.jpg  →  Cloudinary
    - **phone and RERA only if filled in**
    - fade-in, slight zoom
 6. **Append the end card** with a short crossfade.
-7. **Music.** Looped to fit, faded in and out, and turned down while someone speaks (`sidechaincompress`).
+7. **Music.** Optional start point (cut first, then looped), looped to fit, faded in and out, and turned down while someone speaks (`sidechaincompress`). Level: `musicVolume` (0–1) if sent, otherwise each variant's preset (22% / 16% / 30%). See "Background music" below.
 8. **Poster frame** for the preview.
 9. **Upload** the final video and poster to Cloudinary.
 
 A 2-clip, 15 s video takes about **15–40 s** to render on this Mac.
+
+### Background music (2026-12-09)
+Inputs on `POST /renders` (all optional, old requests render exactly as before):
+
+| Field | Meaning |
+|---|---|
+| `musicKey` | An uploaded audio file (MP3/M4A/AAC/WAV) or a library track's `key` |
+| `musicVolume` | 0–1. Not sent = the variant's preset (A 0.22, B 0.16, C 0.30). Sent = that level in every variant (0 = silent) |
+| `musicStartOffset` | Seconds into the track (≥ 0). Checked with ffprobe: `400 MUSIC_OFFSET_TOO_LONG` if it is not less than the track length, `400 MUSIC_UNREADABLE` if the length can't be read. Applied **before** the loop: the track is cut at that second (step "Start music at Ns"), then the cut piece is looped |
+
+`musicVolume` or `musicStartOffset` without a `musicKey` is a 400. Ducking under speech and the fades are unchanged. The recipe stores `music: { key, volume, startOffset? }` (`startOffset` only when above 0).
+
+**Music library** (platform admin, `/api/v1/admin/video-lab`): `GET /music-library` (an empty list is a normal answer), `POST /music-library` (register an uploaded audio file: `{ key, title, mood?, licence: { source, type, url? } }`; the licence is required and the length is read from the file), `DELETE /music-library/:id`. It starts **empty**; nothing is seeded. To add a track: upload the file with `POST /assets?folder=library`, then register it. Model: `musicLibraryModel.ts` (`title, mood, durationSec, key, licence`), logic: `musicLibrary.ts`. Tests: `tests/videolab_music.test.ts`.
 
 ### Variants: "different videos from the same data"
 Variants change only how the video looks. **Facts are never changed.**
@@ -338,7 +351,8 @@ Base: `/api/v1/admin/video-lab`. Requires login as a platform admin.
 | POST | `/assets` | Upload one file (field `file`): video (MP4/MOV/WebM), image (PNG/JPG/WebP) or audio (MP3/M4A/AAC/WAV). Checks the file is what it claims to be, then stores it on Cloudinary under `video-lab/assets/`. Returns duration, size and whether it has sound. |
 | POST | `/analyze` | Body `{clipKey}`. Understands one clip: `{summary, shots[] (with thumbnails), sceneCuts[], silences[], analyzedSeconds, steps[], ms}`. |
 | POST | `/transcribe` | Body `{clipKey, language}`. Returns the captions from that clip's speech: `{hasSpeech, spokenLanguage, cues[], model, ms}`. |
-| POST | `/renders` | Body: clips (with optional `cues`, `shots`, `silences`, `durationSeconds`), logoKey, musicKey, facts, captions `{language, source: 'speech'|'typed', lines}`, `editing: 'smart'|'whole'`, `targetSeconds`, variants (1–3). Queues the videos; they render one at a time in the background. |
+| GET / POST / DELETE | `/music-library`, `/music-library/:id` | Background-music library (see "Background music"). Empty until licensed tracks are added |
+| POST | `/renders` | Body: clips (with optional `cues`, `shots`, `silences`, `durationSeconds`), logoKey, musicKey, musicVolume?, musicStartOffset?, facts, captions `{language, source: 'speech'|'typed', lines}`, `editing: 'smart'|'whole'`, `targetSeconds`, variants (1–3). Queues the videos; they render one at a time in the background. |
 | GET | `/renders` | Latest 30 renders. Renders stuck for more than 20 minutes (e.g. after a server restart) are marked failed. |
 | GET | `/renders/:id` | One render with status, steps, recipe and output links. |
 
