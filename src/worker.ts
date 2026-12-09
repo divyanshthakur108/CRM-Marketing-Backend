@@ -7,6 +7,9 @@ import { IJob } from './models/Job.js';
 
 let isRunning = true;
 
+/** Every queue the worker serves. A queue missing here is never run (appointment reminders sat unprocessed in 'reminders'). */
+export const WORKER_QUEUES = ['media-rendering', 'reminders'] as const;
+
 /**
  * Processes a single job if available.
  * Returns true if a job was found and processed, false otherwise.
@@ -86,6 +89,12 @@ export async function processNextJob(queueName: string = 'media-rendering'): Pro
         'Worker successfully completed paid ad deployment job'
       );
       return completed || job;
+    } else if (job.jobType === 'APPOINTMENT_REMINDER') {
+      const { processAppointmentReminder } = await import('./modules/appointments/reminderService.js');
+      const result = await processAppointmentReminder(job);
+      const completed = await jobQueue.completeJob(job._id, { ...result });
+      logger.info({ jobId: job._id, ...result }, 'Worker processed appointment reminder');
+      return completed || job;
     } else if (job.jobType === 'GENERATE_CREATIVE_SET') {
       const { creativeEngineService } = await import('./modules/ai/creativeEngineService.js');
       await creativeEngineService.processCreativeSetJob(job);
@@ -121,7 +130,10 @@ export async function startWorkerLoop(pollIntervalMs: number = 1500): Promise<vo
 
   while (isRunning) {
     try {
-      const processed = await processNextJob();
+      let processed = false;
+      for (const queue of WORKER_QUEUES) {
+        if (await processNextJob(queue)) processed = true;
+      }
       if (!processed) {
         await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       }
