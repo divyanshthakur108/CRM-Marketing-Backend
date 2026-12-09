@@ -33,6 +33,7 @@ import videoLabRouter from './modules/videolab/routes.js';
 import creativeLabRouter from './modules/creativelab/routes.js';
 import onboardingRouter from './modules/onboarding/routes.js';
 import notificationsRouter from './modules/notifications/routes.js';
+import teamRouter from './modules/team/routes.js';
 import path from 'path';
 import { defaultStorage } from './storage/localStorage.adapter.js';
 
@@ -139,6 +140,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/admin/organizations', adminRouter);
   app.use('/api/v1/onboarding', onboardingRouter);
   app.use('/api/v1/notifications', notificationsRouter);
+  app.use('/api/v1/team', teamRouter);
   app.use('/api/v1/webhooks', webhooksRouter);
   app.use('/webhooks', webhooksRouter);
 

@@ -51,12 +51,13 @@ export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
 export const inviteMemberSchema = z.object({
   email: z.string().email('Valid invitee email address is required').toLowerCase().trim(),
+  // platform_admin is deliberately not invitable: it is a platform role, not a team role
   role: z.enum([
-    'platform_admin',
     'org_owner',
     'marketing_manager',
     'creative_contributor',
     'client_approver',
+    'sales_agent',
     'viewer',
     'OWNER',
     'ADMIN',
