@@ -50,8 +50,8 @@ const envSchema = z.object({
   SARVAM_API_KEY: z.string().optional().default(''),
   SARVAM_TTS_MODEL: z.string().default('bulbul:v3'),
   SARVAM_TTS_SPEAKER: z.string().default('shubh'),
-  // Used only for the cost estimate shown before a paid call. Check Sarvam's current price list.
-  SARVAM_TTS_PRICE_INR_PER_10K_CHARS: z.coerce.number().default(30),
+  // Rupees per 10,000 characters, for the cost estimate shown before a paid call (bulbul:v3 = 30, bulbul:v4-flash = 20).
+  SARVAM_TTS_PRICE_PER_10K_INR: z.coerce.number().default(30),
   ELEVENLABS_ENABLED: z.string().optional().default('false'),
   ELEVENLABS_API_KEY: z.string().optional().default(''),
   ELEVENLABS_VOICE_ID: z.string().optional().default(''),
@@ -112,7 +112,7 @@ const parseEnv = () => {
     SARVAM_API_KEY: process.env.SARVAM_API_KEY || '',
     SARVAM_TTS_MODEL: process.env.SARVAM_TTS_MODEL || 'bulbul:v3',
     SARVAM_TTS_SPEAKER: process.env.SARVAM_TTS_SPEAKER || 'shubh',
-    SARVAM_TTS_PRICE_INR_PER_10K_CHARS: process.env.SARVAM_TTS_PRICE_INR_PER_10K_CHARS ? parseFloat(process.env.SARVAM_TTS_PRICE_INR_PER_10K_CHARS) : 30,
+    SARVAM_TTS_PRICE_PER_10K_INR: process.env.SARVAM_TTS_PRICE_PER_10K_INR ? parseFloat(process.env.SARVAM_TTS_PRICE_PER_10K_INR) : 30,
     ELEVENLABS_ENABLED: process.env.ELEVENLABS_ENABLED || 'false',
     ELEVENLABS_API_KEY: process.env.ELEVENLABS_API_KEY || '',
     ELEVENLABS_VOICE_ID: process.env.ELEVENLABS_VOICE_ID || '',

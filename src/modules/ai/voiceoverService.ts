@@ -91,6 +91,25 @@ export class VoiceoverService {
     });
   }
 
+  /**
+   * Fails early (before any paid script or voice request) when the language can't be spoken with the current
+   * settings. Punjabi without Sarvam is an error, never the Google or English voice.
+   */
+  public assertLanguageAvailable(languageInput?: string): void {
+    const language = normalizeLanguage(languageInput) ?? 'en';
+    const provider = pickVoiceProvider(language, {
+      ttsProvider: env.TTS_PROVIDER,
+      sarvamKey: env.SARVAM_API_KEY,
+      elevenLabsReady: this.isElevenLabsConfigured(),
+    });
+    if (provider === 'unavailable') {
+      throw new AppError(422, 'VOICE_LANGUAGE_UNAVAILABLE', 'Punjabi voice needs Sarvam; add SARVAM_API_KEY to the backend .env.');
+    }
+    if (provider === 'sarvam' && !env.SARVAM_API_KEY) {
+      throw new AppError(503, 'SARVAM_NOT_CONFIGURED', 'Sarvam voiceover is not set up: SARVAM_API_KEY is missing in the backend .env.');
+    }
+  }
+
   private isElevenLabsConfigured(): boolean {
     return (
       env.TTS_PROVIDER === 'elevenlabs' &&
@@ -167,6 +186,7 @@ export class VoiceoverService {
     // accepts 'Hindi' / 'hi' / 'Punjabi' / 'pa' ... ; anything unknown reads as English, as before
     const language = normalizeLanguage(options?.language) ?? 'en';
     const lang = googleTtsLanguage(language);
+    this.assertLanguageAvailable(options?.language);
     const provider = pickVoiceProvider(language, {
       ttsProvider: env.TTS_PROVIDER,
       sarvamKey: env.SARVAM_API_KEY,

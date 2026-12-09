@@ -16,7 +16,7 @@ vi.mock('../src/utils/ffmpeg.js', async (importOriginal) => {
 
 import { env } from '../src/config/env.js';
 import { voiceoverService } from '../src/modules/ai/voiceoverService.js';
-import { sarvamCacheKey, sarvamSettings } from '../src/modules/ai/sarvamTts.js';
+import { estimateSarvamCost, sarvamCacheKey, sarvamSettings } from '../src/modules/ai/sarvamTts.js';
 
 const CACHE_DIR = path.resolve(process.cwd(), 'storage', 'cache', 'voiceover');
 const fetchSpy = vi.fn();
@@ -70,6 +70,39 @@ describe('presenter voiceover in Punjabi through Sarvam', () => {
     const second = await voiceoverService.synthesizeSpeech(text, { language: 'Punjabi' });
     expect(second.buffer.toString()).toBe('FAKE-MP3');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('Punjabi without a Sarvam key is a clear error and never reaches Google, English or Sarvam', async () => {
+    env.SARVAM_API_KEY = '';
+    const google = await import('google-tts-api');
+    const spy = vi.spyOn(google, 'getAllAudioBase64');
+    for (const language of ['Punjabi', 'pa']) {
+      await expect(voiceoverService.synthesizeSpeech('ਸਤ ਸ੍ਰੀ ਅਕਾਲ', { language, approvedCost: true })).rejects.toMatchObject({
+        code: 'VOICE_LANGUAGE_UNAVAILABLE',
+        message: expect.stringContaining('Punjabi voice needs Sarvam'),
+      });
+    }
+    expect(() => voiceoverService.assertLanguageAvailable('Punjabi')).toThrowError(/SARVAM_API_KEY/);
+    expect(spy).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('Hindi and English still work without a Sarvam key', () => {
+    env.SARVAM_API_KEY = '';
+    expect(() => voiceoverService.assertLanguageAvailable('Hindi')).not.toThrow();
+    expect(() => voiceoverService.assertLanguageAvailable('English')).not.toThrow();
+    expect(() => voiceoverService.assertLanguageAvailable('Hinglish')).not.toThrow();
+  });
+
+  it('the price per 10,000 characters comes from SARVAM_TTS_PRICE_PER_10K_INR', () => {
+    const before = env.SARVAM_TTS_PRICE_PER_10K_INR;
+    env.SARVAM_TTS_PRICE_PER_10K_INR = 20;
+    try {
+      expect(sarvamSettings().pricePer10kChars).toBe(20);
+      expect(estimateSarvamCost('a'.repeat(10000)).estimatedInr).toBe(20);
+    } finally {
+      env.SARVAM_TTS_PRICE_PER_10K_INR = before;
+    }
   });
 
   it('Hindi and English keep using the old Google path when Sarvam is not chosen', async () => {

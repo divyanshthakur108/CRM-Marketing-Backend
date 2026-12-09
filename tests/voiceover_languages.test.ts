@@ -92,7 +92,7 @@ describe('voice provider selection', () => {
   const base: VoiceConfig = { ttsProvider: 'google', sarvamKey: '', elevenLabsReady: false };
 
   it('defaults to Google', () => {
-    for (const l of ['hi', 'en', 'pa', 'hinglish'] as const) expect(pickVoiceProvider(l, base)).toBe('google');
+    for (const l of ['hi', 'en', 'hinglish'] as const) expect(pickVoiceProvider(l, base)).toBe('google');
   });
 
   it('uses ElevenLabs only when it is chosen and fully set up', () => {
@@ -112,8 +112,9 @@ describe('voice provider selection', () => {
     expect(pickVoiceProvider('hi', cfg)).toBe('elevenlabs');
   });
 
-  it('Punjabi without a Sarvam key falls back to Google', () => {
-    expect(pickVoiceProvider('pa', base)).toBe('google');
+  it('Punjabi without a Sarvam key is unavailable, never Google or ElevenLabs', () => {
+    expect(pickVoiceProvider('pa', base)).toBe('unavailable');
+    expect(pickVoiceProvider('pa', { ...base, ttsProvider: 'elevenlabs', elevenLabsReady: true })).toBe('unavailable');
   });
 
   it('gives the same provider for every call in one configuration (one voice per reel)', () => {

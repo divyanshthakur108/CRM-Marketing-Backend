@@ -16,6 +16,7 @@ import { Notification } from '../../models/Notification.js';
 import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { presenterScriptService, PresenterScriptResult } from './presenterScriptService.js';
 import { voiceoverService } from './voiceoverService.js';
+import { prepareVoiceover } from './presenterVoice.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../utils/AppError.js';
 
@@ -30,6 +31,8 @@ export interface GeneratePresenterWalkthroughParams {
   selectedAssetIds?: string[];
   /** The person approved the cost of a paid voice (Sarvam) for this video */
   voiceCostApproved?: boolean;
+  /** From the 409 cost-approval answer: reuse that exact script instead of writing a new one */
+  scriptDraftId?: string;
 }
 
 export class PresenterWalkthroughService {
@@ -255,7 +258,11 @@ export class PresenterWalkthroughService {
       presenterAssetId,
       selectedAssetIds,
       voiceCostApproved,
+      scriptDraftId,
     } = params;
+
+    // Fail before any paid work when the language has no voice (for example Punjabi without a Sarvam key)
+    voiceoverService.assertLanguageAvailable(language);
 
     const orgId = typeof organizationId === 'string' ? new Types.ObjectId(organizationId) : organizationId;
     const pId = typeof projectId === 'string' ? new Types.ObjectId(projectId) : projectId;
@@ -345,9 +352,10 @@ export class PresenterWalkthroughService {
     const balconyOrAmenity = pickBest(/balcony|terrace|view|pool|clubhouse|gym|garden/i) || candidateMedia.find((m) => !usedIds.has(m._id.toString())) || exterior;
     actPhotos.push(balconyOrAmenity);
 
-    // 4. Generate 4-Act Presenter Script
+    // 4. Presenter script + 5. voiceover. With a paid voice the first request stops for cost approval and keeps
+    // the script as a draft; the approved resend uses that same script (no second script request).
     const details = (project.details || {}) as Record<string, any>;
-    const scriptResult: PresenterScriptResult = await presenterScriptService.generateScript({
+    const writeScript = (): Promise<PresenterScriptResult> => presenterScriptService.generateScript({
       projectName: project.name,
       category: project.category,
       subtype: project.subtype,
@@ -367,11 +375,20 @@ export class PresenterWalkthroughService {
       stylePreset,
     });
 
-    // 5. Synthesize Voiceover Audio
-    const fullSpeech = scriptResult.acts.map((a) => a.speech).join('. ');
-    logger.info({ speechLen: fullSpeech.length, language }, 'Synthesizing presenter voiceover audio');
-
-    const voiceover = await voiceoverService.synthesizeSpeech(fullSpeech, { language, approvedCost: voiceCostApproved });
+    const {
+      script: scriptResult,
+      speech: fullSpeech,
+      voiceover,
+    } = await prepareVoiceover({
+      scope: { organizationId: orgId.toString(), projectId: pId.toString(), unitId: uId?.toString(), language },
+      scriptDraftId,
+      approved: voiceCostApproved,
+      generateScript: writeScript,
+      synthesize: (speech, approved) => {
+        logger.info({ speechLen: speech.length, language }, 'Synthesizing presenter voiceover audio');
+        return voiceoverService.synthesizeSpeech(speech, { language, approvedCost: approved });
+      },
+    });
     const audioDuration = Math.max(12, voiceover.durationSeconds);
     const sceneDuration = audioDuration / 4;
     const fps = 25;

@@ -563,7 +563,7 @@ export class AiController {
     if (!organizationId) throw AppError.unauthorized('Organization required');
 
     const { id: projectId } = req.params;
-    const { unitId, language, stylePreset, presenterAssetId, selectedAssetIds, voiceCostApproved } = req.body || {};
+    const { unitId, language, stylePreset, presenterAssetId, selectedAssetIds, voiceCostApproved, scriptDraftId } = req.body || {};
 
     const creative = await presenterWalkthroughService.generatePresenterWalkthroughVideo({
       organizationId,
@@ -576,6 +576,7 @@ export class AiController {
       presenterAssetId,
       selectedAssetIds,
       voiceCostApproved: voiceCostApproved === true,
+      scriptDraftId: typeof scriptDraftId === 'string' ? scriptDraftId : undefined,
     });
 
     sendSuccess(res, creative, 201, {

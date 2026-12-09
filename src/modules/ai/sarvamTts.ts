@@ -31,7 +31,7 @@ export function sarvamSettings(): SarvamSettings {
     apiKey: env.SARVAM_API_KEY,
     model: env.SARVAM_TTS_MODEL,
     speaker: env.SARVAM_TTS_SPEAKER,
-    pricePer10kChars: env.SARVAM_TTS_PRICE_INR_PER_10K_CHARS,
+    pricePer10kChars: env.SARVAM_TTS_PRICE_PER_10K_INR,
   };
 }
 
@@ -104,7 +104,7 @@ export function estimateSarvamCost(text: string, settings: Pick<SarvamSettings, 
     characters,
     requests: chunks.length,
     estimatedInr: Math.round((characters / 10000) * settings.pricePer10kChars * 100) / 100,
-    note: `About ₹${settings.pricePer10kChars} per 10,000 characters (SARVAM_TTS_PRICE_INR_PER_10K_CHARS). An estimate, not a bill.`,
+    note: `About ₹${settings.pricePer10kChars} per 10,000 characters (SARVAM_TTS_PRICE_PER_10K_INR). An estimate, not a bill.`,
   };
 }
 

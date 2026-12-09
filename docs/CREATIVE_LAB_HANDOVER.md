@@ -136,7 +136,9 @@ Code: `src/modules/ai/languages.ts` (shared language type), `voiceProvider.ts` (
 | otherwise | Google generic voice (unchanged) |
 
 - **Sarvam:** plain HTTP `POST https://api.sarvam.ai/text-to-speech` (no package), model `SARVAM_TTS_MODEL` (default `bulbul:v3`), speaker `SARVAM_TTS_SPEAKER` (default `shubh`, same for all languages), `target_language_code` `hi-IN` / `en-IN` / `pa-IN`. Long text is split on sentence ends (2400 characters per request) and joined into one MP3.
-- **Cost gate:** Sarvam is paid. A new request stops with `409 VOICE_COST_APPROVAL_REQUIRED` and an estimate (`characters`, `estimatedInr`) until the caller sends `voiceCostApproved: true`. The estimate uses `SARVAM_TTS_PRICE_INR_PER_10K_CHARS` (check Sarvam's price list; default 30).
+- **Cost gate:** Sarvam is paid. A new request stops with `409 VOICE_COST_APPROVAL_REQUIRED` and an estimate (`characters`, `estimatedInr`) until the caller sends `voiceCostApproved: true`. The estimate uses `SARVAM_TTS_PRICE_PER_10K_INR` (₹ per 10,000 characters; `bulbul:v3` = 30 (default), `bulbul:v4-flash` = 20; change it together with `SARVAM_TTS_MODEL`).
+- **Script reuse on approval:** the 409 answer also carries `scriptText`, the `script` and a `scriptDraftId`. The approved resend sends `voiceCostApproved: true` + `scriptDraftId`; the backend then reuses that exact script with **no second Gemini call** (`presenterVoice.ts`, `scriptDrafts.ts`). The script stays on the server (the browser only holds the id), is kept 20 minutes in memory, and is only valid for the same organization, project, unit and language. An expired id gives `410 SCRIPT_DRAFT_EXPIRED` (start again); it never silently writes a new script.
+- **Punjabi without `SARVAM_API_KEY`:** `422 VOICE_LANGUAGE_UNAVAILABLE` ("Punjabi voice needs Sarvam; add SARVAM_API_KEY"), checked before any paid request. It never falls back to Google or English.
 - **Cache:** `storage/cache/voiceover/<sha256 of model|speaker|language|text>.mp3`. The same text again costs nothing and needs no approval.
 - Tests: `tests/voiceover_languages.test.ts`, `tests/voiceover_sarvam_flow.test.ts` (no real API calls).
 
