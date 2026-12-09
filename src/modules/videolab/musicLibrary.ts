@@ -14,10 +14,30 @@ export interface MusicTrackView {
   durationSec: number;
   key: string;
   url: string;
-  licence: { source: string; type: string; url?: string };
+  licence: MusicLicence;
+  createdAt?: string;
 }
 
-export function toTrackView(doc: Pick<IMusicTrack, 'title' | 'mood' | 'durationSec' | 'key' | 'licence'> & { _id: Types.ObjectId }): MusicTrackView {
+export interface MusicLicence {
+  source: string;
+  type: string;
+  url?: string;
+  /** The credit line the licence asks for (e.g. "Music: Title by Artist, CC BY 4.0") */
+  attribution?: string;
+}
+
+/** Licences with "BY" (CC BY, CC-BY-SA...) require the credit line, so it can't be left empty. */
+export function licenceNeedsAttribution(type: string): boolean {
+  return /(^|[^a-z])by([^a-z]|$)/i.test(type);
+}
+
+export function assertLicence(licence: MusicLicence): void {
+  if (licenceNeedsAttribution(licence.type) && !licence.attribution?.trim()) {
+    throw AppError.badRequest(`The licence "${licence.type}" requires a credit line. Add the attribution text.`, 'MUSIC_ATTRIBUTION_REQUIRED');
+  }
+}
+
+export function toTrackView(doc: Pick<IMusicTrack, 'title' | 'mood' | 'durationSec' | 'key' | 'licence'> & { _id: Types.ObjectId; createdAt?: Date }): MusicTrackView {
   return {
     id: doc._id.toString(),
     title: doc.title,
@@ -25,7 +45,13 @@ export function toTrackView(doc: Pick<IMusicTrack, 'title' | 'mood' | 'durationS
     durationSec: doc.durationSec,
     key: doc.key,
     url: defaultStorage.getUrl(doc.key),
-    licence: { source: doc.licence.source, type: doc.licence.type, ...(doc.licence.url ? { url: doc.licence.url } : {}) },
+    licence: {
+      source: doc.licence.source,
+      type: doc.licence.type,
+      ...(doc.licence.url ? { url: doc.licence.url } : {}),
+      ...(doc.licence.attribution ? { attribution: doc.licence.attribution } : {}),
+    },
+    ...(doc.createdAt ? { createdAt: doc.createdAt.toISOString() } : {}),
   };
 }
 
@@ -53,9 +79,10 @@ export function assertMusicStartOffset(offsetSeconds: number, trackSeconds: numb
 
 /** Adds an uploaded audio file to the library. The licence is required; the length is read from the file. */
 export async function registerMusicTrack(
-  input: { key: string; title: string; mood?: string; licence: { source: string; type: string; url?: string } },
+  input: { key: string; title: string; mood?: string; licence: MusicLicence },
   adminUserId: string
 ): Promise<MusicTrackView> {
+  assertLicence(input.licence);
   if (!LAB_ASSET_KEY.test(input.key) || !MUSIC_KEY.test(input.key)) {
     throw AppError.badRequest('Only an uploaded Video Lab audio file (MP3, M4A, AAC or WAV) can be added to the library.');
   }
@@ -75,6 +102,22 @@ export async function registerMusicTrack(
     licence: input.licence,
     createdBy: new Types.ObjectId(adminUserId),
   });
+  return toTrackView(doc);
+}
+
+/** Edit the details of a track (title, mood, licence). The audio file itself never changes. */
+export async function updateMusicTrack(
+  id: string,
+  patch: { title?: string; mood?: string | null; licence?: MusicLicence }
+): Promise<MusicTrackView> {
+  if (!Types.ObjectId.isValid(id)) throw AppError.notFound('Track not found');
+  const doc = await MusicTrack.findById(id);
+  if (!doc) throw AppError.notFound('Track not found');
+  if (patch.licence) assertLicence(patch.licence);
+  if (patch.title !== undefined) doc.title = patch.title;
+  if (patch.mood !== undefined) doc.mood = patch.mood || undefined;
+  if (patch.licence) doc.licence = patch.licence;
+  await doc.save();
   return toTrackView(doc);
 }
 

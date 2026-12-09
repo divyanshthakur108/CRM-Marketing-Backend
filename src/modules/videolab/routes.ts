@@ -19,7 +19,7 @@ import { LAB_ASSET_KEY } from './service.js';
 import { BACKGROUND_DEFAULTS, BACKGROUND_FITS, BACKGROUND_KEY } from './background.js';
 import { isPhotoKey, MAX_SHOTS, MAX_VIDEO_SHOTS, PHOTO_MAX_SECONDS, PHOTO_MIN_SECONDS, PHOTO_MOTIONS } from './photoShots.js';
 import { CLIP_AUDIO_MODES, NARRATION_LANGUAGES, NARRATION_MAX_CHARS, estimateNarration, prepareNarration, normalizeNarration } from './narration.js';
-import { deleteMusicTrack, listMusicTracks, registerMusicTrack } from './musicLibrary.js';
+import { deleteMusicTrack, listMusicTracks, registerMusicTrack, updateMusicTrack } from './musicLibrary.js';
 
 /**
  * Admin Video Lab: test the video-editing pipeline with uploaded files and typed details,
@@ -309,8 +309,17 @@ const registerTrackSchema = z.object({
     source: z.string().trim().min(1, 'Say where the track comes from').max(160),
     type: z.string().trim().min(1, 'Say which licence it is under').max(80),
     url: z.string().trim().url().max(300).optional(),
+    attribution: z.string().trim().max(300).optional(),
   }),
 });
+
+const updateTrackSchema = z
+  .object({
+    title: registerTrackSchema.shape.title.optional(),
+    mood: z.string().trim().max(40).optional(),
+    licence: registerTrackSchema.shape.licence.optional(),
+  })
+  .refine((v) => v.title !== undefined || v.mood !== undefined || v.licence !== undefined, { message: 'Nothing to change' });
 
 /** Background-music library. An empty list is a normal answer: tracks are added only with a licence. */
 router.get(
@@ -327,6 +336,15 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const track = await registerMusicTrack(req.body as z.infer<typeof registerTrackSchema>, req.user!.userId);
     sendSuccess(res, track, 201);
+  })
+);
+
+/** Edit a track's title, mood or licence */
+router.patch(
+  '/music-library/:id',
+  validate({ body: updateTrackSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await updateMusicTrack(req.params.id, req.body as z.infer<typeof updateTrackSchema>));
   })
 );
 
