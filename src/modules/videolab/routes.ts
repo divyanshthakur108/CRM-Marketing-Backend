@@ -17,6 +17,7 @@ import { searchShots, getContentMemoryStats } from './memorySearch.js';
 import { analyzePhotos } from './photoAnalysis.js';
 import { LAB_ASSET_KEY } from './service.js';
 import { BACKGROUND_DEFAULTS, BACKGROUND_FITS, BACKGROUND_KEY } from './background.js';
+import { isPhotoKey, MAX_SHOTS, MAX_VIDEO_SHOTS, PHOTO_MAX_SECONDS, PHOTO_MIN_SECONDS, PHOTO_MOTIONS } from './photoShots.js';
 import { CLIP_AUDIO_MODES, NARRATION_LANGUAGES, NARRATION_MAX_CHARS, estimateNarration, prepareNarration, normalizeNarration } from './narration.js';
 import { deleteMusicTrack, listMusicTracks, registerMusicTrack } from './musicLibrary.js';
 
@@ -114,10 +115,24 @@ export const createRendersSchema = z
         cues: z.array(cueSchema).max(400).optional(),
         shots: z.array(shotSchema).max(120).optional(),
         silences: z.array(timeRange).max(400).optional(),
+        /** A photo used as a main shot */
+        kind: z.literal('photo').optional(),
+        photoSeconds: z.number().min(PHOTO_MIN_SECONDS).max(PHOTO_MAX_SECONDS).optional(),
+        photoMotion: z.enum(PHOTO_MOTIONS).optional(),
       })
     )
     .min(1)
-    .max(5),
+    .max(MAX_SHOTS)
+    .superRefine((clips, ctx) => {
+      // up to 15 shots in all; videos stay at 5 as before
+      if (clips.filter((c) => c.kind !== 'photo').length > MAX_VIDEO_SHOTS) {
+        ctx.addIssue({ code: 'custom', message: `Use at most ${MAX_VIDEO_SHOTS} video clips (photos can be added up to ${MAX_SHOTS} shots in all)` });
+      }
+      clips.forEach((c, i) => {
+        if (c.kind === 'photo' && !isPhotoKey(c.key)) ctx.addIssue({ code: 'custom', path: [i, 'key'], message: 'A photo shot must be a PNG, JPG or WebP file' });
+        if (c.kind !== 'photo' && isPhotoKey(c.key)) ctx.addIssue({ code: 'custom', path: [i, 'kind'], message: 'A picture used as a shot must be marked as a photo' });
+      });
+    }),
   logoKey: assetKey.optional(),
   musicKey: assetKey.optional(),
   /** 0-1. Left out = each variant keeps its own preset level */
@@ -187,7 +202,7 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     if (!req.file) throw AppError.badRequest('No file uploaded (field name must be "file")');
     const folder = req.query.folder === 'library' || (req.body && req.body.folder === 'library') ? 'library' : 'assets';
-    const purpose = req.query.purpose === 'background' ? 'background' : undefined;
+    const purpose = req.query.purpose === 'background' ? 'background' : req.query.purpose === 'shot' ? 'shot' : undefined;
     const asset = await videoLabService.uploadAsset(req.file, folder, purpose);
     sendSuccess(res, asset, 201);
   })

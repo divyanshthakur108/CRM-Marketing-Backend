@@ -4,6 +4,7 @@
  */
 import { normalizeBackground, type BackgroundSettings } from './background.js';
 import type { NarrationRequest, RecipeNarration } from './narration.js';
+import { clampPhotoSeconds, normalizeMotion, type PhotoMotion } from './photoShots.js';
 import { buildCutPlan, type CutStyle } from './cutPlan.js';
 import { buildBrollPlan, extractSpeechBlocks, type RecipeOverlay } from './brollPlan.js';
 import { planSmartEditsWithDirector } from './editDirector.js';
@@ -102,6 +103,10 @@ export interface LabClip {
   cues?: CaptionCue[];
   /** Shots found by "Understand clips" (editing = 'smart') */
   shots?: ClipShot[];
+  /** A photo used as a main shot (PNG/JPG/WebP). Seconds 2.5-4 (default 3), gentle motion */
+  kind?: 'photo';
+  photoSeconds?: number;
+  photoMotion?: PhotoMotion;
   /** Quiet moments, so cuts never land in the middle of a word */
   silences?: TimeRange[];
 }
@@ -152,6 +157,9 @@ export interface RecipeCut {
   issues?: string[];
   /** Speech captions inside this cut, in seconds from the start of the cut */
   cues?: CaptionCue[];
+  /** A photo shot: start 0, end = its length; shown with gentle motion */
+  kind?: 'photo';
+  motion?: PhotoMotion;
 }
 
 export interface EditRecipe {
@@ -278,7 +286,9 @@ function assembleVariants(
   const source: CaptionSource = input.captions.source === 'speech' ? 'speech' : 'typed';
   const lines = source === 'typed' ? input.captions.lines.map((l) => l.trim()).filter(Boolean) : [];
   const clips: LabClip[] = input.clips.map((c) => ({ ...c, cues: source === 'speech' ? cleanCues(c.cues) : [] }));
-  const smart = input.editing === 'smart' && clips.some((c) => c.shots?.some((s) => s.keep));
+  // Photos as main shots: the person's order, whole shots, no AI cut plan (works without speech or Gemini)
+  const hasPhotoShots = clips.some((c) => c.kind === 'photo');
+  const smart = !hasPhotoShots && input.editing === 'smart' && clips.some((c) => c.shots?.some((s) => s.keep));
   const hasSpeechShots = clips.some((c) => c.shots?.some((s) => s.keep && s.hasSpeech));
   const hasBrollShots = clips.some((c) => c.shots?.some((s) => s.keep && !s.hasSpeech && s.quality >= 3));
   const useBrollOverlays = smart && hasSpeechShots && hasBrollShots;
@@ -351,7 +361,18 @@ function assembleVariants(
         };
       });
     } else {
-      cuts = orderClips(clips, preset.order).map((clip) => {
+      cuts = orderClips(clips, hasPhotoShots ? 'original' : preset.order).map((clip) => {
+        if (clip.kind === 'photo') {
+          const seconds = clampPhotoSeconds(clip.photoSeconds);
+          return {
+            key: clip.key,
+            ...(clip.filename ? { filename: clip.filename } : {}),
+            start: 0,
+            end: seconds,
+            kind: 'photo' as const,
+            motion: normalizeMotion(clip.photoMotion),
+          };
+        }
         const cues = cleanCues(clip.cues, MAX_SECONDS_PER_CLIP);
         const allIssues = Array.from(new Set(clip.shots?.flatMap((s) => s.issues || []) || []));
         return {
@@ -468,7 +489,7 @@ export async function buildVariantsWithDirector(
     ...c,
     cues: input.captions.source === 'speech' ? cleanCues(c.cues) : [],
   }));
-  const smart = input.editing === 'smart' && clips.some((c) => c.shots?.some((s) => s.keep));
+  const smart = !clips.some((c) => c.kind === 'photo') && input.editing === 'smart' && clips.some((c) => c.shots?.some((s) => s.keep));
   const hasSpeechShots = clips.some((c) => c.shots?.some((s) => s.keep && s.hasSpeech));
   const hasBrollShots = clips.some((c) => c.shots?.some((s) => s.keep && !s.hasSpeech && s.quality >= 3));
   const useBrollOverlays = smart && hasSpeechShots && hasBrollShots;

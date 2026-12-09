@@ -66,9 +66,16 @@ export class VideoLabService {
   public async uploadAsset(
     file: Express.Multer.File,
     folder: 'assets' | 'library' = 'assets',
-    purpose?: 'background'
+    purpose?: 'background' | 'shot'
   ): Promise<LabAsset> {
     const mime = file.mimetype.toLowerCase();
+    if (purpose === 'shot' && mime.startsWith('image/')) {
+      // A photo shot: PNG, JPG or WebP by its real bytes (SVG and everything else refused)
+      const sig = validateFileSignature(file.buffer, file.originalname, file.mimetype);
+      if (!sig.valid || sig.type !== 'IMAGE' || !/^(png|jpe?g|webp)$/.test(sig.ext || '')) {
+        throw AppError.badRequest('Use a PNG, JPG or WebP photo (SVG is not accepted)');
+      }
+    }
     if (purpose === 'background') {
       // A background is a picture only: PNG, JPG or WebP by its real bytes (SVG and everything else refused)
       if (!/^image\/(png|jpe?g|webp)$/.test(mime)) throw AppError.badRequest('Use a PNG, JPG or WebP image (SVG is not accepted)');

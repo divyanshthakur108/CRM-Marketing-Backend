@@ -1,3 +1,4 @@
+import { clampPhotoSeconds, normalizeMotion, photoShotFilter, resolveMotion } from './photoShots.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
@@ -152,7 +153,8 @@ export async function renderRecipeWithFfmpeg(
   const brightnessMap = new Map<string, number>();
   let medianBrightness = 128;
   if (recipe.matchColours !== false && clipPaths.length > 1) {
-    const uniquePaths = Array.from(new Set(clipPaths));
+    // photos are shown as they are: only the video clips are matched to each other
+    const uniquePaths = Array.from(new Set(clipPaths.filter((_, idx) => recipe.cuts[idx].kind !== 'photo')));
     const vals: number[] = [];
     for (const p of uniquePaths) {
       const b = await measureClipBrightness(p);
@@ -171,8 +173,36 @@ export async function renderRecipeWithFfmpeg(
   // 1. Cut + normalize every piece: 1080×1920 @30fps, blurred fill for non-vertical clips, loudness-normalized stereo audio
   const segments: string[] = [];
   const segmentDurations: number[] = [];
+  let photoOrdinal = 0;
   for (let i = 0; i < clipPaths.length; i++) {
     const cut = recipe.cuts[i];
+    if (cut.kind === 'photo') {
+      // A photo shot: blurred-fill 9:16 still (same filter as clips), then slow smooth motion, silent audio
+      const seconds = clampPhotoSeconds((cut.end ?? 0) - (cut.start || 0));
+      const motion = resolveMotion(normalizeMotion(cut.motion), photoOrdinal++);
+      const seg = path.join(workDir, `seg_${i}.mp4`);
+      const bgInput = backgroundPath && background?.fit !== 'cover' ? 2 : undefined;
+      let grade = '';
+      if (recipe.endCard.template === 'HERITAGE_LUXURY') grade = `,${STYLE_GRADE_HERITAGE}`;
+      else if (recipe.endCard.template === 'HIGH_GROWTH_ROI') grade = `,${STYLE_GRADE_HIGH_GROWTH}`;
+      await run(`Photo ${i + 1} (${cut.filename || 'photo'}, ${fmt(seconds)}s, motion: ${motion}) → 1080×1920, 30fps`, [
+        '-i', clipPaths[i],
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+        ...(bgInput ? ['-i', backgroundPath!] : []),
+        '-t', seconds.toFixed(3),
+        '-filter_complex',
+        [
+          `${photoShotFilter({ w: W, h: H, fps: FPS, seconds, motion, background, imageInput: bgInput })}${grade},format=yuv420p[v]`,
+          '[1:a]aformat=sample_rates=48000:channel_layouts=stereo[a]',
+        ].join(';'),
+        '-map', '[v]', '-map', '[a]', '-shortest',
+        ...VIDEO_CODEC, ...AUDIO_CODEC,
+        seg,
+      ]);
+      segments.push(seg);
+      segmentDurations.push((await probeMedia(seg)).durationSeconds);
+      continue;
+    }
     const probe = await probeMedia(clipPaths[i]);
     if (!probe.hasVideo) throw new Error(`Clip ${cut.filename || i + 1} has no video stream`);
     const start = Math.max(0, cut.start || 0);
