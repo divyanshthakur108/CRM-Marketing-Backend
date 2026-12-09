@@ -3,14 +3,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import sharp from 'sharp';
-import { probeMedia, runFfmpeg } from '../src/utils/ffmpeg.js';
+import { spawnSync } from 'child_process';
+import { probeMedia, resolveFfmpegBinary, runFfmpeg } from '../src/utils/ffmpeg.js';
 import { buildVariants, type LabInput } from '../src/modules/videolab/recipe.js';
 import { createRendersSchema } from '../src/modules/videolab/routes.js';
 import { estimateReelSeconds } from '../src/modules/videolab/narration.js';
 import {
   clampPhotoSeconds,
   isPhotoKey,
-  motionExpressions,
+  motionWindow,
   photoFrames,
   photoShotFilter,
   resolveMotion,
@@ -53,16 +54,16 @@ describe('photo shot pure functions', () => {
     expect(resolveMotion('pan', 1)).toBe('pan-left');
   });
 
-  it('each motion style has its own expressions (no commas: nothing to escape)', () => {
+  it('each motion style has its own window (no commas: nothing to escape)', () => {
     const f = 90;
-    expect(motionExpressions('zoom-in', f).z).toBe('1+0.1*on/89');
-    expect(motionExpressions('zoom-out', f).z).toBe('1.1-0.1*on/89');
-    expect(motionExpressions('pan-right', f).x).toBe('(iw-iw/zoom)*on/89');
-    expect(motionExpressions('pan-left', f).x).toBe('(iw-iw/zoom)*(1-on/89)');
-    expect(motionExpressions('none', f)).toMatchObject({ z: '1' });
+    expect(motionWindow('zoom-in', f).zoom).toBe('1+0.1*on/89');
+    expect(motionWindow('zoom-out', f).zoom).toBe('1.1-0.1*on/89');
+    expect(motionWindow('pan-right', f).x0).toBe('(W-W/1.12)*on/89');
+    expect(motionWindow('pan-left', f).x0).toBe('(W-W/1.12)*(1-on/89)');
+    expect(motionWindow('none', f).zoom).toBe('1');
     for (const m of ['zoom-in', 'zoom-out', 'pan-right', 'pan-left', 'none'] as const) {
-      const e = motionExpressions(m, f);
-      expect(`${e.z}${e.x}${e.y}`).not.toContain(',');
+      const w = motionWindow(m, f);
+      expect(`${w.x0}${w.y0}${w.x1}${w.y1}`).not.toContain(',');
     }
   });
 
@@ -71,8 +72,10 @@ describe('photo shot pure functions', () => {
     expect(f).toContain(`scale=${1080 * PHOTO_SUPERSAMPLE}:${1920 * PHOTO_SUPERSAMPLE}:force_original_aspect_ratio=increase`);
     expect(f).toContain('boxblur'); // blur-fill, the same filter clips use
     expect(f).toContain('overlay=(W-w)/2:(H-h)/2');
-    expect(f).toContain('d=90:s=1080x1920:fps=30');
-    expect(photoShotFilter({ w: 1080, h: 1920, fps: 30, seconds: 4, motion: 'none', background: null })).toContain('d=120');
+    expect(f).toContain('loop=loop=89:size=1,settb=1/30,setpts=N'); // 90 frames = 3 s at 30 fps, on a 1/30 s clock
+    expect(f).toContain('eval=frame:interpolation=cubic'); // sub-pixel, so the motion is smooth
+    expect(f).toContain('scale=1080:1920:flags=lanczos,fps=30');
+    expect(photoShotFilter({ w: 1080, h: 1920, fps: 30, seconds: 4, motion: 'none', background: null })).toContain('loop=loop=119');
   });
 
   it('warns for a small photo only', () => {
@@ -211,6 +214,25 @@ describe('a photo shot rendered with real ffmpeg', () => {
     for (const img of [first, last]) {
       expect(strip(img, [0, 120])).toBeGreaterThan(60);
       expect(strip(img, [1800, 1920])).toBeGreaterThan(60);
+    }
+  }, 120000);
+
+  it('zoom and pan move in even steps (no stutter): frame-to-frame change varies by under 10%', async () => {
+    const img = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'photosmooth-')), 'p.png');
+    // an even texture (blurred noise), so every frame step has the same amount of detail to compare
+    await sharp({ create: { width: 1920, height: 1080, channels: 3, background: { r: 128, g: 128, b: 128 }, noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+      .blur(2)
+      .png()
+      .toFile(img);
+    for (const motion of ['zoom-in', 'pan-right'] as const) {
+      const f = photoShotFilter({ w: 1080, h: 1920, fps: 30, seconds: 3, motion, background: null });
+      const r = spawnSync(resolveFfmpegBinary(), ['-hide_banner', '-nostats', '-i', img, '-filter_complex', `${f},tblend=all_mode=difference,signalstats,metadata=print:file=-:key=lavfi.signalstats.YAVG[v]`, '-map', '[v]', '-f', 'null', '-'], { encoding: 'utf8' });
+      const steps = [...r.stdout.matchAll(/YAVG=([0-9.]+)/g)].map((m) => Number(m[1])).slice(2);
+      expect(steps.length).toBeGreaterThan(80);
+      const mean = steps.reduce((a, b) => a + b, 0) / steps.length;
+      const sd = Math.sqrt(steps.reduce((a, b) => a + (b - mean) ** 2, 0) / steps.length);
+      expect(mean).toBeGreaterThan(0.05); // it does move
+      expect(sd / mean).toBeLessThan(0.1);
     }
   }, 120000);
 

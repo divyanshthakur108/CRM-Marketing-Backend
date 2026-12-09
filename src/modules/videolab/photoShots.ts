@@ -20,8 +20,8 @@ export const PHOTO_MIN_SHORT_SIDE = 1080;
 /** Total shots (photos + videos) in one reel, and how many of them may be videos */
 export const MAX_SHOTS = 15;
 export const MAX_VIDEO_SHOTS = 5;
-/** The still is built this many times larger than the output so the moving window stays smooth (no pixel jitter) */
-export const PHOTO_SUPERSAMPLE = 3;
+/** The still is built this many times larger than the output so a zoomed-in window stays sharp */
+export const PHOTO_SUPERSAMPLE = 2;
 const ZOOM_AMOUNT = 0.1;
 const PAN_ZOOM = 1.12;
 
@@ -53,28 +53,44 @@ export function photoFrames(seconds: number, fps: number): number {
   return Math.max(2, Math.round(seconds * fps));
 }
 
-/** zoompan expressions (no commas, so they need no escaping). `on` = output frame number. */
-export function motionExpressions(motion: ConcreteMotion, frames: number): { z: string; x: string; y: string } {
+/**
+ * The part of the still that is shown at output frame `on`: four corner expressions (no commas, nothing to escape).
+ * Window = centre crop of size W/z x H/z for zooms, a W/1.12 wide window sliding left or right for pans.
+ */
+export function motionWindow(motion: ConcreteMotion, frames: number): { x0: string; y0: string; x1: string; y1: string; zoom: string } {
   const last = Math.max(1, frames - 1);
-  const centre = { x: 'iw/2-(iw/zoom/2)', y: 'ih/2-(ih/zoom/2)' };
+  const progress = `on/${last}`;
+  const centred = (zoom: string) => ({
+    zoom,
+    x0: `W/2-W/(2*(${zoom}))`,
+    x1: `W/2+W/(2*(${zoom}))`,
+    y0: `H/2-H/(2*(${zoom}))`,
+    y1: `H/2+H/(2*(${zoom}))`,
+  });
   switch (motion) {
     case 'zoom-in':
-      return { z: `1+${ZOOM_AMOUNT}*on/${last}`, ...centre };
+      return centred(`1+${ZOOM_AMOUNT}*${progress}`);
     case 'zoom-out':
-      return { z: `${1 + ZOOM_AMOUNT}-${ZOOM_AMOUNT}*on/${last}`, ...centre };
+      return centred(`${1 + ZOOM_AMOUNT}-${ZOOM_AMOUNT}*${progress}`);
     case 'pan-right':
-      return { z: String(PAN_ZOOM), x: `(iw-iw/zoom)*on/${last}`, y: centre.y };
-    case 'pan-left':
-      return { z: String(PAN_ZOOM), x: `(iw-iw/zoom)*(1-on/${last})`, y: centre.y };
+    case 'pan-left': {
+      const along = motion === 'pan-right' ? progress : `(1-${progress})`;
+      const x0 = `(W-W/${PAN_ZOOM})*${along}`;
+      return { zoom: String(PAN_ZOOM), x0, x1: `${x0}+W/${PAN_ZOOM}`, y0: `H/2-H/(2*${PAN_ZOOM})`, y1: `H/2+H/(2*${PAN_ZOOM})` };
+    }
     default:
-      return { z: '1', ...centre };
+      return centred('1');
   }
 }
 
 /**
  * Filter text from one picture (input 0, a single frame, no -loop) to a moving 9:16 shot.
- * The caller continues the chain with its own `,fps=..,format=..[v]`; the output is already `w×h` at `fps`.
+ * The caller continues the chain with its own `,format=..[v]`; the output is already `w×h` at `fps`.
  * `imageInput` = input index of the optional background picture.
+ *
+ * Why `perspective` and not `zoompan`: zoompan moves its window in whole input pixels, which shows as a stuttering
+ * zoom even on a 3x picture (measured: uneven frame steps). `perspective` with eval=frame interpolates sub-pixel,
+ * so the steps are even (measured: step size varies by about 2%).
  */
 export function photoShotFilter(opts: {
   w: number;
@@ -88,8 +104,13 @@ export function photoShotFilter(opts: {
   const { w, h, fps } = opts;
   const frames = photoFrames(opts.seconds, fps);
   const big = clipFrameFilter({ w: w * PHOTO_SUPERSAMPLE, h: h * PHOTO_SUPERSAMPLE, background: opts.background, imageInput: opts.imageInput });
-  const { z, x, y } = motionExpressions(opts.motion, frames);
-  return `${big},zoompan=z='${z}':x='${x}':y='${y}':d=${frames}:s=${w}x${h}:fps=${fps}`;
+  const m = motionWindow(opts.motion, frames);
+  return (
+    // settb first: a still picture's clock ticks at 1/25 s, and re-timing 30 fps frames onto it drops and doubles frames
+    `${big},loop=loop=${frames - 1}:size=1,settb=1/${fps},setpts=N,` +
+    `perspective=x0='${m.x0}':y0='${m.y0}':x1='${m.x1}':y1='${m.y0}':x2='${m.x0}':y2='${m.y1}':x3='${m.x1}':y3='${m.y1}':eval=frame:interpolation=cubic,` +
+    `scale=${w}:${h}:flags=lanczos,fps=${fps}`
+  );
 }
 
 /** Warning text for a small picture, or null */
