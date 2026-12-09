@@ -307,6 +307,20 @@ Inputs on `POST /renders` (all optional, old requests render exactly as before):
 
 **Music library** (platform admin, `/api/v1/admin/video-lab`): `GET /music-library` (an empty list is a normal answer), `POST /music-library` (register an uploaded audio file: `{ key, title, mood?, licence: { source, type, url? } }`; the licence is required and the length is read from the file), `DELETE /music-library/:id`. It starts **empty**; nothing is seeded. To add a track: upload the file with `POST /assets?folder=library`, then register it. Model: `musicLibraryModel.ts` (`title, mood, durationSec, key, licence`), logic: `musicLibrary.ts`. Tests: `tests/videolab_music.test.ts`.
 
+### Background image (2026-12-09)
+Optional picture behind clips that are not 9:16 and behind the end-card text. Request field (all optional, old requests render exactly as before):
+
+`background: { key?, fit: 'cover' | 'contain' | 'blur-fill', blur: 0–40, dim: 0–0.8 }`
+
+| Fit | Clip frame (non-9:16 clips) | End card |
+|---|---|---|
+| `cover` | The clip itself fills the frame (cropped). The picture is not shown behind it | Picture fills the card |
+| `contain` | Picture shows **sharp** (dimmed) behind the whole clip | Whole picture visible over a blurred copy |
+| `blur-fill` | Picture shows **blurred** (blur) and dimmed behind the clip. No `key` = a blurred, dimmed copy of the clip itself | Picture fills the card, blurred |
+
+The end card is always dimmed by at least 35% so its text stays readable. A 9:16 clip fills the frame, so the picture only shows on its end card. The recipe stores `background` only when set; `cover`/`contain` without a picture are ignored.
+**Upload:** `POST /assets?purpose=background`: PNG/JPG/WebP by file signature (SVG and anything else refused), max 10 MB, same storage as clips. Code: `background.ts` (pure filter builders, unit-tested), `ffmpegRenderer.ts` (extra looped input per cut and for the end card). Tests: `tests/videolab_background.test.ts`. Page: `BackgroundPicker.tsx` (Upload or pick one already uploaded on the page, fit, blur, dim, small 9:16 previews, Remove).
+
 ### Variants: "different videos from the same data"
 Variants change only how the video looks. **Facts are never changed.**
 
