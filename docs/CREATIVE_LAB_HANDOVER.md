@@ -190,6 +190,7 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 | 6 | Free testing round | ⏳ | Record tool, cost, time, retries, "building unchanged?" per shot |
 | — | **Multilingual voiceover** (Hindi / English / Punjabi) | ✅ Done (backend) | Section 4.6 |
 | — | **Auth: parallel refresh** (page reloaded twice in dev logged you out) | ✅ Fixed | Backend `432323c`: 30 s grace after a normal rotation (gets its own new session), reuse after it still revokes all. Frontend `c079aef`: one shared in-flight refresh |
+| — | **Product tour** (one short tour, driver.js, Help replay) | ✅ Done | `src/tours/` in the frontend; engine ported from `feat/ui-redesign`. Role filtering in `steps.ts`/`roles.ts`; add steps in `definitions/workspaceTour.ts`; `data-tour` attributes mark targets |
 | — | **Photos as main shots** (mixed photo/video timeline, motion, blur-fill) | ✅ Done | `VIDEO_LAB.md` "Photos as main shots". Next: product tour |
 | — | **Video Lab narration** (typed script → Sarvam, cost-gated) | ✅ Done | `VIDEO_LAB.md` "Narration" |
 | — | **Background image** (end card + non-9:16 clips) | ✅ Done | `VIDEO_LAB.md` "Background image" |
