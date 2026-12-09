@@ -182,9 +182,16 @@ describe('Phase 6: Backend API & Architecture Foundation', () => {
   });
 
   describe('6. Gemini AI Creative & Content Generation', () => {
+    let aiToken = '';
+    beforeAll(async () => {
+      const login = await request(app).post('/api/v1/auth/login').send({ email: 'owner@apex-luxury.in', password: 'Password123!', organizationId: testOrgId });
+      aiToken = login.body.data.accessToken;
+    });
+
     it('generates a luxury real estate marketing image or fallback render', async () => {
       const res = await request(app)
         .post('/api/v1/ai/generate-image')
+        .set('Authorization', `Bearer ${aiToken}`)
         .send({
           prompt: 'Panoramic sea-facing penthouse balcony at sunset with infinity glass railings',
           aspectRatio: '4:5',
@@ -201,6 +208,7 @@ describe('Phase 6: Backend API & Architecture Foundation', () => {
     it('generates marketing hooks and captions in selected language', async () => {
       const res = await request(app)
         .post('/api/v1/ai/generate-copy')
+        .set('Authorization', `Bearer ${aiToken}`)
         .send({
           projectName: 'The Palm Residences',
           category: 'Apartment',

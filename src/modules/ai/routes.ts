@@ -20,15 +20,22 @@ const studioUpload = multer({
   limits: { fileSize: 10 * 1024 * 1024 },
 });
 
-// Public / lightweight generation endpoints (used in quick studio previews)
+// Quick studio previews. These call paid AI, so they need a signed-in member who may create creatives.
+// (They used to be public: anyone on the internet could spend the AI budget.)
 router.post(
   '/generate-image',
+  authenticate,
+  resolveTenant,
+  authorize('creatives:create'),
   validate({ body: generateImageSchema }),
   asyncHandler((req: Request, res: Response) => aiController.generateImage(req, res))
 );
 
 router.post(
   '/generate-copy',
+  authenticate,
+  resolveTenant,
+  authorize('creatives:create'),
   validate({ body: generateCopySchema }),
   asyncHandler((req: Request, res: Response) => aiController.generateCopy(req, res))
 );
