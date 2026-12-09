@@ -321,6 +321,15 @@ Optional picture behind clips that are not 9:16 and behind the end-card text. Re
 The end card is always dimmed by at least 35% so its text stays readable. A 9:16 clip fills the frame, so the picture only shows on its end card. The recipe stores `background` only when set; `cover`/`contain` without a picture are ignored.
 **Upload:** `POST /assets?purpose=background`: PNG/JPG/WebP by file signature (SVG and anything else refused), max 10 MB, same storage as clips. Code: `background.ts` (pure filter builders, unit-tested), `ffmpegRenderer.ts` (extra looped input per cut and for the end card). Tests: `tests/videolab_background.test.ts`. Page: `BackgroundPicker.tsx` (Upload or pick one already uploaded on the page, fit, blur, dim, small 9:16 previews, Remove).
 
+### Music library (2026-12-09)
+Platform admins build a small library of **licensed** tracks; nothing is seeded and no music is bundled or downloaded by the app. Only add tracks you have the right to use in client videos.
+
+- **Add:** on the page (Background music > Library > "Add a track to the library"): choose the audio file (MP3/M4A/AAC/WAV, uploaded to `video-lab/library`), then title, optional mood, where it comes from (seller/site and invoice or order number), licence (CC0, CC BY 4.0, Royalty-free (purchased), Own recording, Other), optional licence link, and a **credit line**. Licences containing "BY" (CC BY, CC BY-SA...) **require** the credit line (`400 MUSIC_ATTRIBUTION_REQUIRED`). The length is read from the file.
+- **API** (platform admin only): `GET /music-library`, `POST /music-library` `{ key, title, mood?, licence: { source, type, url?, attribution? } }`, `PATCH /music-library/:id` (title, mood, licence), `DELETE /music-library/:id`. Duplicate file = `400 MUSIC_DUPLICATE`.
+- **Use:** pick a track in the Library tab (search, mood chips), then volume and start point as before. The list shows the licence and credit line, which you can copy into the post caption when the licence asks for it.
+- **Remove** takes the track out of the list only; the audio file stays in storage so past renders are unaffected. A removed track that was chosen is unselected.
+- Code: `musicLibrary.ts`, `musicLibraryModel.ts`; frontend `MusicLibraryForm.tsx`, `musicLibraryUtils.ts`, `MusicPicker.tsx`. Tests: `videolab_music_library.test.ts`, `videolab_music_access.test.ts`.
+
 ### Narration (2026-12-09)
 A typed script spoken by Sarvam and mixed into the reel. **Paid** (about ₹30 per 10,000 characters, `SARVAM_TTS_PRICE_PER_10K_INR`), so it is gated.
 
