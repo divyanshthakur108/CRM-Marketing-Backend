@@ -69,6 +69,9 @@ export interface InviteResponse {
 
 import { createUniqueSlug } from '../../utils/slug.js';
 
+/** A refresh token replaced by a normal rotation can still be presented for this long without it counting as reuse */
+export const REFRESH_REUSE_GRACE_MS = 30_000;
+
 export class AuthService {
   /**
    * Register a new user + create primary organization + assign 'org_owner' membership
@@ -302,21 +305,26 @@ export class AuthService {
     const payload = verifyRefreshToken(oldRefreshToken);
     const hashedOld = hashToken(oldRefreshToken);
 
-    const tokenRecord = await RefreshToken.findOne({
-      token: hashedOld,
-      userId: payload.userId,
-      isRevoked: false,
-    });
+    // Rotation in one atomic step: only one of several parallel callers can win this
+    const tokenRecord = await RefreshToken.findOneAndUpdate(
+      { token: hashedOld, userId: payload.userId, isRevoked: false },
+      { $set: { isRevoked: true, rotatedAt: new Date() } }
+    );
 
     if (!tokenRecord) {
-      // Possible reuse attack detected: Revoke all tokens for this user
-      await RefreshToken.updateMany({ userId: payload.userId }, { isRevoked: true });
-      throw AppError.unauthorized('Invalid or revoked refresh token', 'INVALID_REFRESH_TOKEN');
+      // A token that a normal refresh replaced a moment ago is a parallel request (for example the
+      // page loading twice), not an attack. Anything else is reuse: revoke every session.
+      const recentlyRotated = await RefreshToken.exists({
+        token: hashedOld,
+        userId: payload.userId,
+        isRevoked: true,
+        rotatedAt: { $gte: new Date(Date.now() - REFRESH_REUSE_GRACE_MS) },
+      });
+      if (!recentlyRotated) {
+        await RefreshToken.updateMany({ userId: payload.userId }, { isRevoked: true });
+        throw AppError.unauthorized('Invalid or revoked refresh token', 'INVALID_REFRESH_TOKEN');
+      }
     }
-
-    // Mark old token as revoked (rotation)
-    tokenRecord.isRevoked = true;
-    await tokenRecord.save();
 
     const user = await User.findById(payload.userId);
     if (!user) {

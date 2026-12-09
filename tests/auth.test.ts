@@ -233,7 +233,9 @@ describe('Phase 8: Authentication, Authorization & Tenant Isolation', () => {
       const newRawCookie = refreshRes.headers['set-cookie'][0];
       expect(newRawCookie).toBeDefined();
 
-      // 3. Attempting to replay old refresh token should now fail (401)
+      // 3. Replaying the old refresh token AFTER the short grace window is reuse and must fail (401).
+      //    (Inside the window it is treated as a parallel request: see auth_refresh_race.test.ts)
+      await RefreshToken.updateMany({ isRevoked: true }, { $set: { rotatedAt: new Date(Date.now() - 60_000) } });
       const replayRes = await request(app)
         .post('/api/v1/auth/refresh')
         .set('Cookie', [refreshTokenCookie]);
