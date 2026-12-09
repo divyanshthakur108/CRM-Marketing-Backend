@@ -320,6 +320,9 @@ export class AuthService {
         isRevoked: true,
         rotatedAt: { $gte: new Date(Date.now() - REFRESH_REUSE_GRACE_MS) },
       });
+      // Choice: inside the window this request gets its own new session (a second valid token) rather than
+      // the first caller's successor. Handing out the same successor would mean keeping a raw token on file.
+      // The frontend shares one in-flight refresh, so this path is rare; an extra session simply expires.
       if (!recentlyRotated) {
         await RefreshToken.updateMany({ userId: payload.userId }, { isRevoked: true });
         throw AppError.unauthorized('Invalid or revoked refresh token', 'INVALID_REFRESH_TOKEN');
