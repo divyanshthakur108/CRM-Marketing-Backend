@@ -45,7 +45,13 @@ const envSchema = z.object({
   REEL_MUSIC_PATH: z.string().optional(),
   FFMPEG_PATH: z.string().optional(),
   // Text-to-speech: one fixed ElevenLabs voice for every voiceover keeps the narrator consistent
-  TTS_PROVIDER: z.enum(['elevenlabs', 'google']).default('google'),
+  TTS_PROVIDER: z.enum(['elevenlabs', 'google', 'sarvam']).default('google'),
+  // Sarvam text-to-speech (Hindi / English / Punjabi). The key is optional: without it Sarvam is never used.
+  SARVAM_API_KEY: z.string().optional().default(''),
+  SARVAM_TTS_MODEL: z.string().default('bulbul:v3'),
+  SARVAM_TTS_SPEAKER: z.string().default('shubh'),
+  // Used only for the cost estimate shown before a paid call. Check Sarvam's current price list.
+  SARVAM_TTS_PRICE_INR_PER_10K_CHARS: z.coerce.number().default(30),
   ELEVENLABS_ENABLED: z.string().optional().default('false'),
   ELEVENLABS_API_KEY: z.string().optional().default(''),
   ELEVENLABS_VOICE_ID: z.string().optional().default(''),
@@ -102,7 +108,11 @@ const parseEnv = () => {
     AI_MAX_VIDEO_SECONDS_PER_REEL: process.env.AI_MAX_VIDEO_SECONDS_PER_REEL ? parseInt(process.env.AI_MAX_VIDEO_SECONDS_PER_REEL, 10) : 25,
     REEL_MUSIC_PATH: process.env.REEL_MUSIC_PATH,
     FFMPEG_PATH: process.env.FFMPEG_PATH,
-    TTS_PROVIDER: (process.env.TTS_PROVIDER as 'elevenlabs' | 'google') || 'google',
+    TTS_PROVIDER: (process.env.TTS_PROVIDER as 'elevenlabs' | 'google' | 'sarvam') || 'google',
+    SARVAM_API_KEY: process.env.SARVAM_API_KEY || '',
+    SARVAM_TTS_MODEL: process.env.SARVAM_TTS_MODEL || 'bulbul:v3',
+    SARVAM_TTS_SPEAKER: process.env.SARVAM_TTS_SPEAKER || 'shubh',
+    SARVAM_TTS_PRICE_INR_PER_10K_CHARS: process.env.SARVAM_TTS_PRICE_INR_PER_10K_CHARS ? parseFloat(process.env.SARVAM_TTS_PRICE_INR_PER_10K_CHARS) : 30,
     ELEVENLABS_ENABLED: process.env.ELEVENLABS_ENABLED || 'false',
     ELEVENLABS_API_KEY: process.env.ELEVENLABS_API_KEY || '',
     ELEVENLABS_VOICE_ID: process.env.ELEVENLABS_VOICE_ID || '',

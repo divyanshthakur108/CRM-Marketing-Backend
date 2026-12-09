@@ -61,6 +61,7 @@ Page: `CRM-Marketing-Frontend/src/pages/AdminCreativeLabPage.tsx`. Backend modul
 | **Generated results**: finished reels shared with the team | 4. Generated results | ✅ (4 POC reels published) |
 | **Clean all files** + before / after list with Approve / Reject | Top of "3. What the AI understood" | ✅ (2026-12-03) |
 | **Setup checklist** | Top of left column | ✅ |
+| **Multilingual voiceover** (Hindi / English / Punjabi, Sarvam) for the AI Studio presenter walkthrough | API only (no page yet) | ✅ backend (2026-12-09) |
 
 Backend files:
 
@@ -120,6 +121,25 @@ If Gemini is busy or out of free requests, clean-up still runs (measured straigh
 ### 4.4 Generated results (finished reels)
 Finished reels are uploaded to Cloudinary and listed on the project page for everyone. Add one: edit `poc/creative-lab/results.json`, run `npm run creative-lab:publish` (safe to re-run). Each has a verdict (Good to use / Check first / Don't use) and an **"AI used"** note.
 
+### 4.6 Multilingual voiceover (Hindi / English / Punjabi)
+Code: `src/modules/ai/languages.ts` (shared language type), `voiceProvider.ts` (which voice), `sarvamTts.ts` (Sarvam client), `voiceoverService.ts` (entry point). Used today by the **AI Studio presenter walkthrough** (`POST /ai/projects/:id/presenter-video`). Video Lab narration is a later step.
+
+- **One language type:** `'hi' | 'en' | 'pa' | 'hinglish'`. The API still accepts the old names (`Hindi`, `English`, `Hinglish`) and now `Punjabi` and the short codes; stored documents keep the long names (`Creative.language` now also allows `Punjabi`).
+- **Script:** the presenter script is written by Gemini in the chosen language and script (Devanagari for Hindi, Gurmukhi for Punjabi).
+- **Voice provider, chosen once per voiceover (never per sentence, so a reel never changes voice):**
+
+| Setting | Result |
+|---|---|
+| `TTS_PROVIDER=sarvam` + `SARVAM_API_KEY` | Sarvam for every language |
+| Punjabi + `SARVAM_API_KEY` (any `TTS_PROVIDER`) | Sarvam (ElevenLabs' fixed voice and the Google voice don't speak Punjabi well) |
+| `TTS_PROVIDER=elevenlabs`, fully configured | ElevenLabs, one fixed voice (unchanged) |
+| otherwise | Google generic voice (unchanged) |
+
+- **Sarvam:** plain HTTP `POST https://api.sarvam.ai/text-to-speech` (no package), model `SARVAM_TTS_MODEL` (default `bulbul:v3`), speaker `SARVAM_TTS_SPEAKER` (default `shubh`, same for all languages), `target_language_code` `hi-IN` / `en-IN` / `pa-IN`. Long text is split on sentence ends (2400 characters per request) and joined into one MP3.
+- **Cost gate:** Sarvam is paid. A new request stops with `409 VOICE_COST_APPROVAL_REQUIRED` and an estimate (`characters`, `estimatedInr`) until the caller sends `voiceCostApproved: true`. The estimate uses `SARVAM_TTS_PRICE_INR_PER_10K_CHARS` (check Sarvam's price list; default 30).
+- **Cache:** `storage/cache/voiceover/<sha256 of model|speaker|language|text>.mp3`. The same text again costs nothing and needs no approval.
+- Tests: `tests/voiceover_languages.test.ts`, `tests/voiceover_sarvam_flow.test.ts` (no real API calls).
+
 ### 4.5 The POC reels (made by hand, before the page could do it)
 Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Veo, Kling, Hailuo) through the Claude in Chrome extension. Best so far: **Reel F** (AI Punjabi presenter "Sardar ji" intro + real villa footage + lux captions + Punjabi voice). Details: `CREATIVE_LAB_POC.md` sections 3–8.
 
@@ -162,6 +182,7 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 | 4 | Image first, then video, for AI shots | ⏳ | Approve the AI image (cheap) before animating it (Veo / Kling) |
 | 5 | 3 formats end to end | ⏳ | Presenter walkthrough (like ref R5), project update (R2) or milestone teaser (R3), cinematic real-footage tour |
 | 6 | Free testing round | ⏳ | Record tool, cost, time, retries, "building unchanged?" per shot |
+| — | **Multilingual voiceover** (Hindi / English / Punjabi) | ✅ Done (backend) | Section 4.6. Next: Video Lab music volume/library, background image, then Video Lab narration, then product tour |
 | 7 | Buy tools, build the API flow | ⏳ | `POST /projects/:id/reels` → jobs → draft reel for review; measure cost per reel |
 
 Open problems: Gemini free limits (20/day; image = 0), two different voices in reel F, reel E's end card wrongly says "all actual footage" (kept off the page), POC reels are hand-built (no API yet).

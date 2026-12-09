@@ -63,7 +63,7 @@ export interface ICreative extends Document {
   headline: string;
   caption: string;
   hashtags: string[];
-  language: 'English' | 'Hindi' | 'Hinglish';
+  language: 'English' | 'Hindi' | 'Hinglish' | 'Punjabi';
   status: CreativeStatus;
   approvalStatus: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'CHANGES_REQUESTED' | 'REJECTED';
   version: number;
@@ -201,7 +201,7 @@ const creativeSchema = new Schema<ICreative>(
     ],
     language: {
       type: String,
-      enum: ['English', 'Hindi', 'Hinglish'],
+      enum: ['English', 'Hindi', 'Hinglish', 'Punjabi'],
       default: 'English',
     },
     status: {

@@ -1,3 +1,5 @@
+import type { LegacyLanguage } from '../languages.js';
+
 export interface CaptionPromptData {
   projectName: string;
   category?: string;
@@ -14,7 +16,7 @@ export interface CaptionPromptData {
   topic?: string;
   creativeBrief?: string;
   channel?: string;
-  language?: 'English' | 'Hindi' | 'Hinglish';
+  language?: LegacyLanguage;
   tone?: string;
 }
 
@@ -22,7 +24,7 @@ export interface GeneratedCaptionResult {
   headline: string;
   caption: string;
   hashtags: string[];
-  language: 'English' | 'Hindi' | 'Hinglish';
+  language: LegacyLanguage;
   model: string;
 }
 

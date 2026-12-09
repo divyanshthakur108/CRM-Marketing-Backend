@@ -1,4 +1,13 @@
 import { z } from 'zod';
+import { LANGUAGE_INPUTS, normalizeLanguage, toLegacyLanguage, type LegacyLanguage } from './languages.js';
+
+/**
+ * Accepts the old names ('English', 'Hindi', 'Hinglish') and the short codes ('en', 'hi', 'pa', 'hinglish'),
+ * plus 'Punjabi'. The result is always the long name, which is what the rest of the API and the database use.
+ */
+const languageField = z
+  .enum(LANGUAGE_INPUTS)
+  .transform((value): LegacyLanguage => toLegacyLanguage(normalizeLanguage(value)!));
 
 export const generateImageSchema = z.object({
   prompt: z.string().min(3, 'Prompt must be at least 3 characters long'),
@@ -14,7 +23,7 @@ export const generateCopySchema = z.object({
   category: z.string().optional().default('Residential'),
   location: z.string().optional(),
   tone: z.string().optional(),
-  language: z.enum(['English', 'Hindi', 'Hinglish']).optional().default('English'),
+  language: languageField.optional().default('English'),
   organizationId: z.string().optional(),
 });
 
@@ -23,7 +32,7 @@ export type GenerateCopyInput = z.infer<typeof generateCopySchema>;
 export const generateCreativeSchema = z.object({
   planItemId: z.string().min(1, 'planItemId is required'),
   aspectRatio: z.enum(['1:1', '4:5', '9:16']).optional(),
-  language: z.enum(['English', 'Hindi', 'Hinglish']).optional(),
+  language: languageField.optional(),
   customPrompt: z.string().optional(),
   tone: z.string().optional(),
 });

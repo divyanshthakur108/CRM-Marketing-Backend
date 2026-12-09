@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { normalizeLanguage, toLegacyLanguage } from './languages.js';
 import { Types } from 'mongoose';
 import { aiModuleService } from './service.js';
 import { creativeService } from './creativeService.js';
@@ -562,17 +563,19 @@ export class AiController {
     if (!organizationId) throw AppError.unauthorized('Organization required');
 
     const { id: projectId } = req.params;
-    const { unitId, language, stylePreset, presenterAssetId, selectedAssetIds } = req.body || {};
+    const { unitId, language, stylePreset, presenterAssetId, selectedAssetIds, voiceCostApproved } = req.body || {};
 
     const creative = await presenterWalkthroughService.generatePresenterWalkthroughVideo({
       organizationId,
       projectId,
       unitId,
       userId: req.user?.userId,
-      language: language || 'Hinglish',
+      // old names ('Hindi'), short codes ('hi', 'pa') and 'Punjabi' all work; stored as the long name
+      language: toLegacyLanguage(normalizeLanguage(language) ?? 'hinglish'),
       stylePreset: stylePreset || 'HERITAGE_LUXURY',
       presenterAssetId,
       selectedAssetIds,
+      voiceCostApproved: voiceCostApproved === true,
     });
 
     sendSuccess(res, creative, 201, {

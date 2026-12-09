@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import type { LegacyLanguage } from './languages.js';
 import { Creative, ICreative } from '../../models/Creative.js';
 import { PlanItem } from '../../models/PlanItem.js';
 import { Project } from '../../models/Project.js';
@@ -12,7 +13,7 @@ import { logger } from '../../config/logger.js';
 
 export interface GenerateCreativeForItemOptions {
   aspectRatio?: '1:1' | '4:5' | '9:16';
-  language?: 'English' | 'Hindi' | 'Hinglish';
+  language?: LegacyLanguage;
   customPrompt?: string;
   tone?: string;
 }

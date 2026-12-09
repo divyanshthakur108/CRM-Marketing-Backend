@@ -6,6 +6,9 @@ import { getAllAudioBase64 } from 'google-tts-api';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { AppError } from '../../utils/AppError.js';
+import { googleTtsLanguage, normalizeLanguage } from './languages.js';
+import { pickVoiceProvider } from './voiceProvider.js';
+import { synthesizeWithSarvam } from './sarvamTts.js';
 
 export interface VoiceoverResult {
   filePath: string;
@@ -159,9 +162,16 @@ export class VoiceoverService {
    */
   public async synthesizeSpeech(
     text: string,
-    options?: { language?: string; slow?: boolean }
+    options?: { language?: string; slow?: boolean; approvedCost?: boolean }
   ): Promise<VoiceoverResult> {
-    const lang = options?.language === 'Hindi' ? 'hi' : 'en';
+    // accepts 'Hindi' / 'hi' / 'Punjabi' / 'pa' ... ; anything unknown reads as English, as before
+    const language = normalizeLanguage(options?.language) ?? 'en';
+    const lang = googleTtsLanguage(language);
+    const provider = pickVoiceProvider(language, {
+      ttsProvider: env.TTS_PROVIDER,
+      sarvamKey: env.SARVAM_API_KEY,
+      elevenLabsReady: this.isElevenLabsConfigured(),
+    });
     const cleanText = text
       .replace(/[#*`_~]/g, '')
       .replace(/\s+/g, ' ')
@@ -173,7 +183,11 @@ export class VoiceoverService {
 
     try {
       let combinedBuffer: Buffer;
-      if (this.isElevenLabsConfigured()) {
+      if (provider === 'sarvam') {
+        // One Sarvam speaker for the whole narration. Paid: a new (uncached) request needs approvedCost.
+        const result = await synthesizeWithSarvam(cleanText, language, { approved: options?.approvedCost });
+        combinedBuffer = result.buffer;
+      } else if (provider === 'elevenlabs') {
         // One fixed voice (ELEVENLABS_VOICE_ID) for the whole narration. We deliberately do NOT
         // fall back to another provider on failure: a different voice halfway through a reel is
         // worse than a clear error the user can retry.
@@ -202,6 +216,8 @@ export class VoiceoverService {
     } catch (err) {
       logger.warn({ err }, '[VOICEOVER] Text-to-speech failed');
       await fs.rm(outputFilePath, { force: true }).catch(() => {});
+      // approval and set-up errors are for the person to act on: pass them on unchanged
+      if (err instanceof AppError) throw err;
       throw new AppError(
         502,
         'VOICEOVER_FAILED',

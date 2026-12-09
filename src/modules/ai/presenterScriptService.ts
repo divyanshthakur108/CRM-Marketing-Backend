@@ -1,4 +1,5 @@
 import { getAIProvider } from './providers/index.js';
+import { normalizeLanguage, scriptInstruction, type LegacyLanguage } from './languages.js';
 import { AppError } from '../../utils/AppError.js';
 import { buildFactsBlock, NO_INVENTION_RULES } from './captionService.js';
 
@@ -36,7 +37,7 @@ export interface GeneratePresenterScriptParams {
   reraNumber?: string;
   salesPhone?: string;
   salesOfficeName?: string;
-  language?: 'English' | 'Hindi' | 'Hinglish';
+  language?: LegacyLanguage;
   stylePreset?: 'HERITAGE_LUXURY' | 'HIGH_GROWTH_ROI';
 }
 
@@ -69,7 +70,8 @@ export class PresenterScriptService {
         ? 'high energy, investment focused'
         : 'warm, aspirational, family comfort';
 
-    const prompt = `You are an Indian real estate video director. Write a 45-second presenter walkthrough script in ${language}, tone: ${tone}.
+    const scriptLanguage = scriptInstruction(normalizeLanguage(language) ?? 'hinglish');
+    const prompt = `You are an Indian real estate video director. Write a 45-second presenter walkthrough script in ${scriptLanguage}, tone: ${tone}.
 
 Facts:
 ${facts}

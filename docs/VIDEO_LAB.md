@@ -32,6 +32,8 @@ For the wider plan (AI providers, prices, open-source options), see `AI_GENERATI
 
 ---
 
+> **Languages (2026-12-09):** the shared language type and the Hindi / English / Punjabi voice live in `src/modules/ai/languages.ts` and `voiceoverService.ts` (see `CREATIVE_LAB_HANDOVER.md` 4.6). Video Lab still takes its voice from the uploaded clips; a typed-narration input is planned after the background-image step.
+
 ## 2. How captions are fetched from speech
 
 ### The short version

@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import type { LegacyLanguage } from './languages.js';
 import fsSync from 'fs';
 import path from 'path';
 import { spawnMediaTool } from '../../utils/ffmpeg.js';
@@ -23,10 +24,12 @@ export interface GeneratePresenterWalkthroughParams {
   projectId: string | Types.ObjectId;
   unitId?: string | Types.ObjectId;
   userId?: string;
-  language?: 'English' | 'Hindi' | 'Hinglish';
+  language?: LegacyLanguage;
   stylePreset?: 'HERITAGE_LUXURY' | 'HIGH_GROWTH_ROI';
   presenterAssetId?: string;
   selectedAssetIds?: string[];
+  /** The person approved the cost of a paid voice (Sarvam) for this video */
+  voiceCostApproved?: boolean;
 }
 
 export class PresenterWalkthroughService {
@@ -251,6 +254,7 @@ export class PresenterWalkthroughService {
       stylePreset = 'HERITAGE_LUXURY',
       presenterAssetId,
       selectedAssetIds,
+      voiceCostApproved,
     } = params;
 
     const orgId = typeof organizationId === 'string' ? new Types.ObjectId(organizationId) : organizationId;
@@ -367,7 +371,7 @@ export class PresenterWalkthroughService {
     const fullSpeech = scriptResult.acts.map((a) => a.speech).join('. ');
     logger.info({ speechLen: fullSpeech.length, language }, 'Synthesizing presenter voiceover audio');
 
-    const voiceover = await voiceoverService.synthesizeSpeech(fullSpeech, { language });
+    const voiceover = await voiceoverService.synthesizeSpeech(fullSpeech, { language, approvedCost: voiceCostApproved });
     const audioDuration = Math.max(12, voiceover.durationSeconds);
     const sceneDuration = audioDuration / 4;
     const fps = 25;
