@@ -321,6 +321,18 @@ Optional picture behind clips that are not 9:16 and behind the end-card text. Re
 The end card is always dimmed by at least 35% so its text stays readable. A 9:16 clip fills the frame, so the picture only shows on its end card. The recipe stores `background` only when set; `cover`/`contain` without a picture are ignored.
 **Upload:** `POST /assets?purpose=background`: PNG/JPG/WebP by file signature (SVG and anything else refused), max 10 MB, same storage as clips. Code: `background.ts` (pure filter builders, unit-tested), `ffmpegRenderer.ts` (extra looped input per cut and for the end card). Tests: `tests/videolab_background.test.ts`. Page: `BackgroundPicker.tsx` (Upload or pick one already uploaded on the page, fit, blur, dim, small 9:16 previews, Remove).
 
+### Narration (2026-12-09)
+A typed script spoken by Sarvam and mixed into the reel. **Paid** (about ₹30 per 10,000 characters, `SARVAM_TTS_PRICE_PER_10K_INR`), so it is gated.
+
+`narration: { text (≤1,500 characters), language: hi|en|pa|hinglish, startOffset?: seconds, clipAudio?: 'duck' (default) | 'keep' | 'mute', approved?: boolean }`
+
+- **Cost gate:** the voice is made when the render is created, before anything is queued. Until `approved: true`, the request stops with `409 VOICE_COST_APPROVAL_REQUIRED` and the estimate; no render is created and nothing is paid. The same text/language/voice is cached on disk (`storage/cache/voiceover`), so a repeat, a preview followed by a render, or a re-render costs nothing. No `SARVAM_API_KEY` = `503 SARVAM_NOT_CONFIGURED`; never another voice.
+- **Mix:** into the voice track before the music step, so the music ducks under it like under speech. `duck` lowers the clip sound while the voice speaks, `keep` leaves it, `mute` removes it. Recipe: `narration: { key, language, startOffset, clipAudio, characters, seconds }` (audio, not text), only when a script was given.
+- **Length:** the voice must end before the end card: `400 NARRATION_TOO_LONG` with both lengths at creation (when the reel length is known) and again in the renderer. Never cut off silently.
+- **Endpoints** (platform admin): `POST /narration/estimate` (free: characters, ₹, `cached`), `POST /narration/preview` (cost-gated; returns the audio URL).
+- **Page:** `NarrationPicker.tsx`: script box with counter, language, start point, clip-sound choice, the cost line with an approval checkbox (not needed when the voice was made before), "Hear the voice", Remove. Generate stays disabled until a paid voice is approved.
+- Code: `narration.ts` (pure filters/limits + paid synthesis), `ffmpegRenderer.ts` step "Add narration". Tests: `videolab_narration.test.ts`, `videolab_narration_mix.test.ts` (real ffmpeg: the clip sound runs to the end in all three modes).
+
 ### Variants: "different videos from the same data"
 Variants change only how the video looks. **Facts are never changed.**
 

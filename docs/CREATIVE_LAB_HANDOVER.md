@@ -61,6 +61,7 @@ Page: `CRM-Marketing-Frontend/src/pages/AdminCreativeLabPage.tsx`. Backend modul
 | **Generated results**: finished reels shared with the team | 4. Generated results | ✅ (4 POC reels published) |
 | **Clean all files** + before / after list with Approve / Reject | Top of "3. What the AI understood" | ✅ (2026-12-03) |
 | **Setup checklist** | Top of left column | ✅ |
+| **Narration** (Video Lab, typed script, paid voice with approval) | `/admin/video-lab` → Narration | ✅ (2026-12-09) |
 | **Background image** (Video Lab) | `/admin/video-lab` → Background image | ✅ (2026-12-09) |
 | **Background music**: library, volume, start point (Video Lab) | `/admin/video-lab` → Background music | ✅ (2026-12-09), library empty until licensed tracks are added |
 | **Multilingual voiceover** (Hindi / English / Punjabi, Sarvam) for the AI Studio presenter walkthrough | API only (no page yet) | ✅ backend (2026-12-09) |
@@ -188,7 +189,8 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 | 6 | Free testing round | ⏳ | Record tool, cost, time, retries, "building unchanged?" per shot |
 | — | **Multilingual voiceover** (Hindi / English / Punjabi) | ✅ Done (backend) | Section 4.6 |
 | — | **Auth: parallel refresh** (page reloaded twice in dev logged you out) | ✅ Fixed | Backend `432323c`: 30 s grace after a normal rotation (gets its own new session), reuse after it still revokes all. Frontend `c079aef`: one shared in-flight refresh |
-| — | **Background image** (end card + non-9:16 clips) | ✅ Done | `VIDEO_LAB.md` "Background image". Next: Video Lab narration (typed script → Sarvam), then product tour |
+| — | **Video Lab narration** (typed script → Sarvam, cost-gated) | ✅ Done | `VIDEO_LAB.md` "Narration". Next: product tour |
+| — | **Background image** (end card + non-9:16 clips) | ✅ Done | `VIDEO_LAB.md` "Background image" |
 | — | **Background music** (library, volume, start point) | ✅ Done | `VIDEO_LAB.md` "Background music". Next: background image, then Video Lab narration, then product tour |
 | 7 | Buy tools, build the API flow | ⏳ | `POST /projects/:id/reels` → jobs → draft reel for review; measure cost per reel |
 
