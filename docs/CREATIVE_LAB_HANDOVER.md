@@ -186,6 +186,7 @@ Built with scripts in `poc/creative-lab/` + AI shots made on websites (Gemini/Ve
 | 5 | 3 formats end to end | ⏳ | Presenter walkthrough (like ref R5), project update (R2) or milestone teaser (R3), cinematic real-footage tour |
 | 6 | Free testing round | ⏳ | Record tool, cost, time, retries, "building unchanged?" per shot |
 | — | **Multilingual voiceover** (Hindi / English / Punjabi) | ✅ Done (backend) | Section 4.6 |
+| — | **Auth: parallel refresh** (page reloaded twice in dev logged you out) | ✅ Fixed | Backend `432323c`: 30 s grace after a normal rotation (gets its own new session), reuse after it still revokes all. Frontend `c079aef`: one shared in-flight refresh |
 | — | **Background music** (library, volume, start point) | ✅ Done | `VIDEO_LAB.md` "Background music". Next: background image, then Video Lab narration, then product tour |
 | 7 | Buy tools, build the API flow | ⏳ | `POST /projects/:id/reels` → jobs → draft reel for review; measure cost per reel |
 

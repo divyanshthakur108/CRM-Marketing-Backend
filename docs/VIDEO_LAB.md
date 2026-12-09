@@ -303,6 +303,8 @@ Inputs on `POST /renders` (all optional, old requests render exactly as before):
 
 `musicVolume` or `musicStartOffset` without a `musicKey` is a 400. Ducking under speech and the fades are unchanged. The recipe stores `music: { key, volume, startOffset? }` (`startOffset` only when above 0).
 
+**Page (Admin → Video Lab → Background music):** `src/components/videolab/MusicPicker.tsx`. Library / Upload tabs; an empty library says "No tracks yet. Upload a licensed or royalty-free track."; preview player (plays from the start point at the chosen level); volume = "Variant presets" (default, nothing sent) or "Same level for every video" (slider 0–100%); start-point input (checked against the track length in the page, and again by the server); Remove clears the track, level and start point.
+
 **Music library** (platform admin, `/api/v1/admin/video-lab`): `GET /music-library` (an empty list is a normal answer), `POST /music-library` (register an uploaded audio file: `{ key, title, mood?, licence: { source, type, url? } }`; the licence is required and the length is read from the file), `DELETE /music-library/:id`. It starts **empty**; nothing is seeded. To add a track: upload the file with `POST /assets?folder=library`, then register it. Model: `musicLibraryModel.ts` (`title, mood, durationSec, key, licence`), logic: `musicLibrary.ts`. Tests: `tests/videolab_music.test.ts`.
 
 ### Variants: "different videos from the same data"
