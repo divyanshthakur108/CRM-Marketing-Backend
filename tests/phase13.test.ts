@@ -343,50 +343,36 @@ describe('Phase 13: Lead CRM, Meta Webhooks and Analytics', () => {
   });
 
   describe('4. Insights Sync & Analytics Verification', () => {
-    it('syncs daily performance insights and marks delayed/missing data', async () => {
+    it('refuses to "sync" instead of inventing numbers: 501, and nothing is written', async () => {
       const syncRes = await request(app)
         .post('/api/v1/analytics/sync')
         .set('Authorization', `Bearer ${tokenA}`)
         .send({ days: 14 });
 
-      expect(syncRes.status).toBe(200);
-      expect(syncRes.body.data.syncedCount).toBe(14);
-
-      // Verify records in DB
-      const count = await Insight.countDocuments({ organizationId: orgAId });
-      expect(count).toBe(14);
-
-      // Check delayed status flag is present
-      const delayed = await Insight.find({ organizationId: orgAId, status: 'DELAYED' });
-      expect(delayed.length).toBeGreaterThanOrEqual(1);
-      expect(delayed[0].missingFields).toContain('cpl');
+      expect(syncRes.status).toBe(501);
+      expect(syncRes.body.error.code).toBe('INSIGHTS_NOT_CONNECTED');
+      expect(await Insight.countDocuments({ organizationId: orgAId })).toBe(0);
     });
 
-    it('analytics numbers match the seeded/synced data in overview endpoint', async () => {
-      // 1. Trigger sync of 10 days
-      await request(app)
-        .post('/api/v1/analytics/sync')
-        .set('Authorization', `Bearer ${tokenA}`)
-        .send({ days: 10 });
+    it('overview shows only real (source META_API) rows; older rows without a source are ignored', async () => {
+      const day = (n: number) => {
+        const d = new Date(Date.now() - n * 24 * 3600 * 1000);
+        d.setHours(0, 0, 0, 0);
+        return d;
+      };
+      const row = { organizationId: orgAId, channel: 'META_PAID', status: 'SYNCED', reach: 1, ctr: 1, cpl: 1, roas: 1 };
+      // formula-made leftovers from the old sync: no source
+      await Insight.create({ ...row, date: day(2), spend: 99999, impressions: 99999, clicks: 99999, leads: 99999 });
+      const before = await request(app).get('/api/v1/analytics/overview?rangePreset=30D').set('Authorization', `Bearer ${tokenA}`);
+      expect(before.status).toBe(200);
+      expect(before.body.data.kpis.totalSpend).toBe(0);
+      expect(before.body.data.timeseries.length).toBe(0);
 
-      // 2. Fetch overview
-      const overviewRes = await request(app)
-        .get('/api/v1/analytics/overview?rangePreset=30D')
-        .set('Authorization', `Bearer ${tokenA}`);
-
-      expect(overviewRes.status).toBe(200);
-      const { kpis, timeseries, dataQuality } = overviewRes.body.data;
-
-      expect(kpis.totalSpend).toBeGreaterThan(0);
-      expect(kpis.totalImpressions).toBeGreaterThan(0);
-      expect(kpis.totalClicks).toBeGreaterThan(0);
-      expect(kpis.totalLeads).toBeGreaterThan(0);
-      expect(timeseries.length).toBe(10);
-      expect(dataQuality.delayedCount).toBeGreaterThanOrEqual(1);
-
-      // Sum timeseries spend to ensure numbers match seeded/synced data
-      const sumSpend = timeseries.reduce((acc: number, t: { spend: number }) => acc + t.spend, 0);
-      expect(sumSpend).toBe(kpis.totalSpend);
+      await Insight.create({ ...row, source: 'META_API', date: day(1), spend: 1200, impressions: 5000, clicks: 100, leads: 4 });
+      const after = await request(app).get('/api/v1/analytics/overview?rangePreset=30D').set('Authorization', `Bearer ${tokenA}`);
+      expect(after.body.data.kpis.totalSpend).toBe(1200);
+      expect(after.body.data.kpis.totalLeads).toBe(4);
+      expect(after.body.data.timeseries.length).toBe(1);
     });
 
     it('returns campaign, content, and lead conversion analytics', async () => {

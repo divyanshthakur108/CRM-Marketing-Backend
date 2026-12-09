@@ -1,6 +1,8 @@
 import { Schema, model, Document, Types } from 'mongoose';
 
 export type InsightStatus = 'SYNCED' | 'DELAYED' | 'MISSING';
+/** Where the figures came from. Only 'META_API' (real numbers fetched from Meta) is ever shown. */
+export type InsightSource = 'META_API';
 export type InsightChannel = 'META_PAID' | 'META_ORGANIC' | 'GOOGLE_ADS' | 'PRINT';
 
 export interface IInsight extends Document {
@@ -10,6 +12,7 @@ export interface IInsight extends Document {
   date: Date;
   channel: InsightChannel;
   status: InsightStatus;
+  source?: InsightSource;
   missingFields?: string[];
   impressions: number;
   reach: number;
@@ -55,6 +58,10 @@ const insightSchema = new Schema<IInsight>(
       type: String,
       enum: ['SYNCED', 'DELAYED', 'MISSING'],
       default: 'SYNCED',
+    },
+    source: {
+      type: String,
+      enum: ['META_API'],
     },
     missingFields: {
       type: [String],

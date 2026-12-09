@@ -1,9 +1,9 @@
 import { Types } from 'mongoose';
-import { Insight, IInsight } from '../../models/Insight.js';
+import { Insight } from '../../models/Insight.js';
 import { Lead } from '../../models/Lead.js';
 import { Campaign } from '../../models/Campaign.js';
 import { Creative } from '../../models/Creative.js';
-import { logger } from '../../config/logger.js';
+import { AppError } from '../../utils/AppError.js';
 
 export interface DateRangeOptions {
   from?: Date;
@@ -37,78 +37,16 @@ export class AnalyticsService {
   }
 
   /**
-   * Syncs daily performance metrics into Insight collection.
-   * Generates deterministic real estate telemetry and marks delayed/missing data.
+   * Real campaign results (spend, impressions, clicks, leads) must come from Meta. That connection is not
+   * built yet, so this refuses instead of inventing figures. Nothing is written.
+   * (It used to generate formula-based numbers and label them as Meta data.)
    */
-  async syncDailyInsights(organizationId: string, daysBack = 30): Promise<{ syncedCount: number; records: IInsight[] }> {
-    const orgId = new Types.ObjectId(organizationId);
-    const now = new Date();
-    const records: IInsight[] = [];
-
-    for (let i = daysBack - 1; i >= 0; i--) {
-      const targetDate = new Date(now.getTime() - i * 24 * 3600 * 1000);
-      targetDate.setHours(0, 0, 0, 0);
-
-      // Deterministic pseudo-random variation based on day index
-      const baseMult = 1 + ((i * 7 + 13) % 10) / 10;
-      const spend = Math.round(3500 * baseMult);
-      const impressions = Math.round(18000 * baseMult);
-      const reach = Math.round(impressions * 0.78);
-      const clicks = Math.round(impressions * 0.024);
-      const leads = Math.max(1, Math.round(clicks * 0.045));
-      const ctr = Number(((clicks / impressions) * 100).toFixed(2));
-      const cpl = Math.round(spend / leads);
-      const roas = Number((3.2 + ((i % 5) * 0.3)).toFixed(2));
-
-      // Mark delayed data on recent 1-2 days (simulating Meta attribution lag)
-      let status: 'SYNCED' | 'DELAYED' | 'MISSING' = 'SYNCED';
-      let missingFields: string[] = [];
-
-      if (i === 0) {
-        // Today's data is delayed
-        status = 'DELAYED';
-        missingFields = ['cpl', 'final_spend'];
-      } else if (i === 1 && i % 2 === 0) {
-        status = 'MISSING';
-        missingFields = ['reach_demographics'];
-      }
-
-      const record = await Insight.findOneAndUpdate(
-        {
-          organizationId: orgId,
-          date: targetDate,
-          channel: 'META_PAID',
-        },
-        {
-          organizationId: orgId,
-          date: targetDate,
-          channel: 'META_PAID',
-          status,
-          missingFields,
-          spend,
-          impressions,
-          reach,
-          clicks,
-          leads,
-          ctr,
-          cpl,
-          roas,
-        },
-        { upsert: true, new: true }
-      );
-
-      records.push(record);
-    }
-
-    logger.info(
-      { organizationId, daysBack, count: records.length },
-      'Insights sync job completed successfully'
+  async syncDailyInsights(_organizationId: string, _daysBack = 30): Promise<never> {
+    throw new AppError(
+      501,
+      'INSIGHTS_NOT_CONNECTED',
+      'Live campaign results are not connected yet, so no figures were created. Spend, clicks and leads will appear here once the real Meta reporting connection is built.'
     );
-
-    return {
-      syncedCount: records.length,
-      records,
-    };
   }
 
   /**
@@ -118,8 +56,10 @@ export class AnalyticsService {
     const orgId = new Types.ObjectId(organizationId);
     const { startDate, endDate } = this.resolveDateRange(options);
 
+    // Only figures fetched from Meta are shown. Rows without a source (older, formula-generated data) are ignored.
     const insights = await Insight.find({
       organizationId: orgId,
+      source: 'META_API',
       date: { $gte: startDate, $lte: endDate },
     })
       .sort({ date: 1 })

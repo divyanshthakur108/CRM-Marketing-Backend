@@ -5,8 +5,9 @@ import { sendSuccess } from '../../utils/response.js';
 export class AnalyticsController {
   public syncInsights = async (req: Request, res: Response): Promise<void> => {
     const days = req.body?.days ? Number(req.body.days) : 30;
-    const result = await analyticsService.syncDailyInsights(req.organizationId!, days);
-    sendSuccess(res, result, 200, { message: 'Insights synced successfully' });
+    // Refuses with 501 until real Meta reporting is connected (no figures are invented)
+    await analyticsService.syncDailyInsights(req.organizationId!, days);
+    sendSuccess(res, { syncedCount: 0 }, 200, { message: 'Insights synced successfully' });
   };
 
   public getOverview = async (req: Request, res: Response): Promise<void> => {
