@@ -3,6 +3,7 @@
  * ffmpeg renders it today; Shotstack / Creatomate / Remotion adapters can render the same recipe later.
  */
 import { normalizeBackground, type BackgroundSettings } from './background.js';
+import type { NarrationRequest, RecipeNarration } from './narration.js';
 import { buildCutPlan, type CutStyle } from './cutPlan.js';
 import { buildBrollPlan, extractSpeechBlocks, type RecipeOverlay } from './brollPlan.js';
 import { planSmartEditsWithDirector } from './editDirector.js';
@@ -123,6 +124,8 @@ export interface LabInput {
   musicStartOffset?: number;
   /** Optional picture behind non-9:16 clips and the end-card text. Not sent = today's look */
   background?: BackgroundSettings;
+  /** Typed script to be spoken (Sarvam). Turned into audio when the render is created; not used by buildVariants */
+  narration?: NarrationRequest;
   facts: LabFacts;
   captions: { language: CaptionLanguage; source?: CaptionSource; lines: string[]; keywords?: string[] };
   editing?: EditingMode;
@@ -188,6 +191,8 @@ export interface EditRecipe {
   music: { key: string; volume: number; startOffset?: number } | null;
   /** Only present when a background was chosen (old recipes have none and render as before) */
   background?: BackgroundSettings;
+  /** The finished narration audio. Only present when a script was given (old recipes have none) */
+  narration?: RecipeNarration;
 }
 
 /** End-card colours per template (from the existing style presets) */

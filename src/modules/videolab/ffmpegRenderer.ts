@@ -7,6 +7,7 @@ import { buildZoomExpression, SAME_CLIP_TRANSITION_SECONDS } from './creatorStyl
 import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { escapeFilterPath, probeMedia, runFfmpeg } from '../../utils/ffmpeg.js';
 import { clipFrameFilter, endCardBackdropFilter, loopImageArgs, normalizeBackground } from './background.js';
+import { assertNarrationFits, narrationMixFilter } from './narration.js';
 import { logger } from '../../config/logger.js';
 
 export interface RenderStep {
@@ -130,10 +131,11 @@ export async function renderRecipeWithFfmpeg(
   const clipPaths = recipe.cuts.map((cut) => localByKey.get(cut.key)!);
   const logoPath = recipe.watermark.logoKey ? await requireLocal(recipe.watermark.logoKey) : undefined;
   const musicPath = recipe.music ? await requireLocal(recipe.music.key) : undefined;
+  const narrationPath = recipe.narration ? await requireLocal(recipe.narration.key) : undefined;
   const background = normalizeBackground(recipe.background);
   // 'cover' never shows the picture behind a clip, but the end card still uses it
   const backgroundPath = background?.key ? await requireLocal(background.key) : undefined;
-  note(`Fetch ${localByKey.size} clip(s)${logoPath ? ' + logo' : ''}${musicPath ? ' + music' : ''}${backgroundPath ? ' + background image' : ''}`, Date.now() - fetchStarted);
+  note(`Fetch ${localByKey.size} clip(s)${logoPath ? ' + logo' : ''}${musicPath ? ' + music' : ''}${backgroundPath ? ' + background image' : ''}${narrationPath ? ' + narration' : ''}`, Date.now() - fetchStarted);
   if (recipe.editing === 'smart') {
     note(
       `Smart cut plan: ${recipe.cuts.length} cuts → ` +
@@ -500,6 +502,25 @@ export async function renderRecipeWithFfmpeg(
     'Append end card'
   );
 
+  // 5.5 Narration: mixed into the voice track now, so the music below ducks under it like under speech
+  let voiced = withEndCard;
+  if (narrationPath && recipe.narration) {
+    // the voice has to end before the end card; refuse (clearly) instead of cutting it off
+    assertNarrationFits(recipe.narration.seconds, recipe.narration.startOffset, mergedDuration);
+    voiced = path.join(workDir, 'with_narration.mp4');
+    await run(
+      `Add narration (${recipe.narration.language}, from ${recipe.narration.startOffset}s, clip sound: ${recipe.narration.clipAudio})`,
+      [
+        '-i', withEndCard,
+        '-i', narrationPath,
+        '-filter_complex', narrationMixFilter(recipe.narration.clipAudio, recipe.narration.startOffset),
+        '-map', '0:v', '-map', '[a]', '-t', totalDuration.toFixed(2),
+        '-c:v', 'copy', ...AUDIO_CODEC,
+        voiced,
+      ]
+    );
+  }
+
   // 6. Music under the speech (ducked with a sidechain compressor), faded in/out
   const preLoudnorm = path.join(workDir, 'pre_loudnorm.mp4');
   if (musicPath && recipe.music) {
@@ -512,7 +533,7 @@ export async function renderRecipeWithFfmpeg(
       await run(`Start music at ${startOffset}s`, musicTrimArgs(musicPath, startOffset, loopSource));
     }
     await run(`Add music at ${Math.round(recipe.music.volume * 100)}% volume${startOffset > 0 ? `, from ${startOffset}s` : ''}, ducked under speech`, [
-      '-i', withEndCard,
+      '-i', voiced,
       '-stream_loop', '-1', '-i', loopSource,
       '-filter_complex',
       musicMixFilter(recipe.music.volume, fadeOutStart),
@@ -521,7 +542,7 @@ export async function renderRecipeWithFfmpeg(
       preLoudnorm,
     ]);
   } else {
-    await fsp.copyFile(withEndCard, preLoudnorm);
+    await fsp.copyFile(voiced, preLoudnorm);
     note('No music selected');
   }
 

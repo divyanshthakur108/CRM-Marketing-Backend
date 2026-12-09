@@ -7,6 +7,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { AppError } from '../../utils/AppError.js';
 import { sendSuccess } from '../../utils/response.js';
 import { env } from '../../config/env.js';
+import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { videoLabService } from './service.js';
 import { MAX_VARIANTS, SHOT_CATEGORIES } from './recipe.js';
 import { analyzeClip } from './analyze.js';
@@ -16,6 +17,7 @@ import { searchShots, getContentMemoryStats } from './memorySearch.js';
 import { analyzePhotos } from './photoAnalysis.js';
 import { LAB_ASSET_KEY } from './service.js';
 import { BACKGROUND_DEFAULTS, BACKGROUND_FITS, BACKGROUND_KEY } from './background.js';
+import { CLIP_AUDIO_MODES, NARRATION_LANGUAGES, NARRATION_MAX_CHARS, estimateNarration, prepareNarration, normalizeNarration } from './narration.js';
 import { deleteMusicTrack, listMusicTracks, registerMusicTrack } from './musicLibrary.js';
 
 /**
@@ -122,6 +124,16 @@ export const createRendersSchema = z
   musicVolume: z.number().min(0).max(1).optional(),
   /** Seconds into the track; checked against the real track length when the render is created */
   musicStartOffset: z.number().min(0).max(3600).optional(),
+  /** Typed script spoken by Sarvam. Paid: needs approved:true after the estimate has been shown */
+  narration: z
+    .object({
+      text: z.string().max(NARRATION_MAX_CHARS * 2),
+      language: z.enum(NARRATION_LANGUAGES),
+      startOffset: z.number().min(0).max(600).optional(),
+      clipAudio: z.enum(CLIP_AUDIO_MODES).optional(),
+      approved: z.boolean().optional(),
+    })
+    .optional(),
   /** Picture behind non-9:16 clips and the end-card text. Left out = today's look */
   background: z
     .object({
@@ -308,6 +320,35 @@ router.delete(
   asyncHandler(async (req: Request, res: Response) => {
     await deleteMusicTrack(req.params.id);
     sendSuccess(res, { deleted: true });
+  })
+);
+
+const narrationTextSchema = z.object({
+  text: z.string().max(NARRATION_MAX_CHARS * 2),
+  language: z.enum(NARRATION_LANGUAGES),
+  approved: z.boolean().optional(),
+});
+
+/** Free: characters, estimated cost, and whether this exact narration is already made (then it costs nothing) */
+router.post(
+  '/narration/estimate',
+  validate({ body: narrationTextSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = req.body as z.infer<typeof narrationTextSchema>;
+    sendSuccess(res, await estimateNarration(body.text, body.language));
+  })
+);
+
+/** Hear the voice. Paid unless already made, so it needs approved:true (409 with the estimate otherwise) */
+router.post(
+  '/narration/preview',
+  validate({ body: narrationTextSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const body = req.body as z.infer<typeof narrationTextSchema>;
+    const normalized = normalizeNarration({ text: body.text, language: body.language });
+    if (!normalized) throw AppError.badRequest('Type the narration first.', 'VOICEOVER_EMPTY');
+    const made = await prepareNarration(normalized, body.approved === true);
+    sendSuccess(res, { key: made.key, url: defaultStorage.getUrl(made.key), seconds: made.seconds, characters: made.characters });
   })
 );
 

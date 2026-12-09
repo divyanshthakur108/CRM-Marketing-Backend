@@ -13,6 +13,7 @@ import { validateFileSignature } from '../../utils/fileSignature.js';
 import { probeMedia } from '../../utils/ffmpeg.js';
 import { assertMusicStartOffset } from './musicLibrary.js';
 import { BACKGROUND_KEY, BACKGROUND_MAX_BYTES } from './background.js';
+import { assertNarrationFits, estimateReelSeconds, normalizeNarration, prepareNarration, type RecipeNarration } from './narration.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 
@@ -152,14 +153,33 @@ export class VideoLabService {
     if (recipes.some((r) => !r.cuts.length)) {
       throw AppError.badRequest('No usable shots: every shot is marked "cut". Keep at least one shot, or use whole clips.');
     }
+
+    // Narration: made (and paid for) before anything is queued, so a refused approval never starts a render.
+    // 409 VOICE_COST_APPROVAL_REQUIRED carries the estimate until the person approves it.
+    let narration: RecipeNarration | undefined;
+    const narrationRequest = normalizeNarration(input.narration);
+    if (narrationRequest) {
+      narration = await prepareNarration(narrationRequest, input.narration?.approved === true);
+      const clipSeconds = Object.fromEntries(input.clips.map((c) => [c.key, c.durationSeconds]));
+      const first = recipes[0];
+      assertNarrationFits(
+        narration.seconds,
+        narration.startOffset,
+        estimateReelSeconds(first.cuts, clipSeconds, first.transitionSeconds, first.output.maxSecondsPerClip)
+      );
+      for (const r of recipes) r.narration = narration;
+    }
+
     const batchId = crypto.randomUUID();
+    // the approval is a one-time request flag, not something to keep with the render
+    const storedInput = input.narration ? { ...input, narration: { ...input.narration, approved: undefined } } : input;
     const docs = await VideoLabRender.insertMany(
       recipes.map((recipe) => ({
         createdBy: new Types.ObjectId(adminUserId),
         batchId,
         engine: 'ffmpeg',
         status: 'QUEUED',
-        input,
+        input: storedInput,
         recipe,
       }))
     );

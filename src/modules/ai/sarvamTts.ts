@@ -116,6 +116,11 @@ async function readCache(key: string): Promise<Buffer | null> {
   }
 }
 
+/** True when this exact text/language/voice was already synthesized, so repeating it is free */
+export async function isSarvamCached(text: string, language: Language, settings: SarvamSettings = sarvamSettings()): Promise<boolean> {
+  return (await readCache(sarvamCacheKey(text, language, settings))) !== null;
+}
+
 async function requestPiece(text: string, language: Language, settings: SarvamSettings): Promise<Buffer> {
   const res = await fetch(SARVAM_URL, {
     method: 'POST',
