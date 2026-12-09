@@ -51,8 +51,7 @@ export class MockWhatsAppAdapter implements IWhatsAppAdapter {
     }
 
     const hmac = crypto.createHmac('sha256', appSecret);
-    const bodyStr = typeof rawBody === 'string' ? rawBody : rawBody.toString('utf8');
-    const digest = hmac.update(bodyStr).digest('hex');
+    const digest = hmac.update(rawBody).digest('hex');
 
     try {
       return crypto.timingSafeEqual(

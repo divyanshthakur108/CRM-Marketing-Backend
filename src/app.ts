@@ -87,7 +87,15 @@ export const createApp = (): Express => {
   app.use(cookieParser());
 
   // 6. JSON Body Limit (10mb)
-  app.use(express.json({ limit: '10mb' }));
+  // Webhook signatures are computed over the exact bytes received, so keep them for webhook paths only
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buf) => {
+        if (/^\/(api\/v1\/)?webhooks\//.test(req.url ?? '')) (req as { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // 6. Static File Storage

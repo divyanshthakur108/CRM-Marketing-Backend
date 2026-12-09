@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import { metaWebhookService } from './metaWebhookService.js';
 import { sendSuccess } from '../../utils/response.js';
@@ -5,6 +6,24 @@ import { AppError } from '../../utils/AppError.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 
 export const webhooksRouter = Router();
+
+declare module 'http' {
+  interface IncomingMessage {
+    /** The exact bytes received; set by the JSON parser for webhook paths so signatures can be checked */
+    rawBody?: Buffer;
+  }
+}
+
+/** Meta signs the exact bytes it sends, so the signature is checked on those bytes, not on re-serialised JSON */
+const signedBytes = (req: Request): Buffer => req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+
+/** The handshake token comes only from the environment. No built-in default: unset means the handshake fails. */
+const tokenMatches = (given: unknown, expected: string | undefined): boolean => {
+  if (!expected || typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
 
 /**
  * Meta Webhook Verification Handshake (GET)
@@ -14,9 +33,7 @@ webhooksRouter.get('/meta-leads', (req: Request, res: Response) => {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  const verifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN || 'realcrm_webhook_verify_token_2026';
-
-  if (mode === 'subscribe' && token === verifyToken) {
+  if (mode === 'subscribe' && tokenMatches(token, process.env.META_WEBHOOK_VERIFY_TOKEN)) {
     res.status(200).send(challenge);
     return;
   }
@@ -33,7 +50,7 @@ webhooksRouter.post(
     const signature = req.headers['x-hub-signature-256'] as string | undefined;
 
     // Verify signature
-    const isValid = metaWebhookService.verifySignature(JSON.stringify(req.body), signature);
+    const isValid = metaWebhookService.verifySignature(signedBytes(req), signature);
     if (!isValid) {
       throw AppError.forbidden('Invalid Meta webhook signature', 'INVALID_SIGNATURE');
     }
@@ -51,9 +68,9 @@ webhooksRouter.get('/whatsapp', (req: Request, res: Response) => {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  const verifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || process.env.META_WEBHOOK_VERIFY_TOKEN || 'realcrm_webhook_verify_token_2026';
+  const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || process.env.META_WEBHOOK_VERIFY_TOKEN;
 
-  if (mode === 'subscribe' && token === verifyToken) {
+  if (mode === 'subscribe' && tokenMatches(token, expected)) {
     res.status(200).send(challenge);
     return;
   }
@@ -71,7 +88,7 @@ webhooksRouter.post(
 
     // Verify signature using WhatsApp adapter
     const adapter = (await import('../whatsapp/adapters/index.js')).getWhatsAppAdapter();
-    const isValid = adapter.verifyWebhookSignature(JSON.stringify(req.body), signature);
+    const isValid = adapter.verifyWebhookSignature(signedBytes(req), signature);
     if (!isValid) {
       throw AppError.forbidden('Invalid WhatsApp webhook signature', 'INVALID_SIGNATURE');
     }

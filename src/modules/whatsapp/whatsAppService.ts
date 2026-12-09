@@ -274,18 +274,20 @@ export class WhatsAppService {
 
     // Resolve Organization
     let targetOrgId: Types.ObjectId | null = null;
+    // Naming the organization in the body is only allowed outside production (tests, internal tools)
+    const bodyOrgAllowed = process.env.NODE_ENV !== 'production';
     if (explicitOrgId && Types.ObjectId.isValid(explicitOrgId)) {
       targetOrgId = new Types.ObjectId(explicitOrgId);
-    } else if (payload.organizationId && Types.ObjectId.isValid(String(payload.organizationId))) {
+    } else if (bodyOrgAllowed && payload.organizationId && Types.ObjectId.isValid(String(payload.organizationId))) {
       targetOrgId = new Types.ObjectId(String(payload.organizationId));
     } else {
-      const existingConv = await Conversation.findOne({ contactPhone: senderPhone });
-      if (existingConv) {
-        targetOrgId = existingConv.organizationId;
-      } else {
-        const lead = await Lead.findOne({ phone: senderPhone });
-        if (lead) targetOrgId = lead.organizationId;
-      }
+      // Only when exactly ONE organization knows this phone number. If two do, guessing would put a
+      // stranger's message in the wrong client's inbox, so we refuse instead.
+      const orgIds = new Set<string>([
+        ...(await Conversation.distinct('organizationId', { contactPhone: senderPhone })).map(String),
+        ...(await Lead.distinct('organizationId', { phone: senderPhone })).map(String),
+      ]);
+      if (orgIds.size === 1) targetOrgId = new Types.ObjectId([...orgIds][0]);
     }
 
     if (!targetOrgId) {
