@@ -15,6 +15,7 @@ import { getTodayGeminiUsage } from './cacheModel.js';
 import { searchShots, getContentMemoryStats } from './memorySearch.js';
 import { analyzePhotos } from './photoAnalysis.js';
 import { LAB_ASSET_KEY } from './service.js';
+import { BACKGROUND_DEFAULTS, BACKGROUND_FITS, BACKGROUND_KEY } from './background.js';
 import { deleteMusicTrack, listMusicTracks, registerMusicTrack } from './musicLibrary.js';
 
 /**
@@ -121,6 +122,16 @@ export const createRendersSchema = z
   musicVolume: z.number().min(0).max(1).optional(),
   /** Seconds into the track; checked against the real track length when the render is created */
   musicStartOffset: z.number().min(0).max(3600).optional(),
+  /** Picture behind non-9:16 clips and the end-card text. Left out = today's look */
+  background: z
+    .object({
+      key: z.string().regex(BACKGROUND_KEY, 'Background must be an uploaded PNG, JPG or WebP').optional(),
+      fit: z.enum(BACKGROUND_FITS),
+      blur: z.number().min(0).max(40).default(BACKGROUND_DEFAULTS.blur),
+      dim: z.number().min(0).max(0.8).default(BACKGROUND_DEFAULTS.dim),
+    })
+    .refine((b) => b.key || b.fit === 'blur-fill', { message: 'Cover and contain need a background image', path: ['key'] })
+    .optional(),
   facts: z.object({
     orgName: z.string().trim().min(1, 'Org name is required').max(80),
     projectName: z.string().trim().min(1, 'Project name is required').max(80),
@@ -164,7 +175,8 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     if (!req.file) throw AppError.badRequest('No file uploaded (field name must be "file")');
     const folder = req.query.folder === 'library' || (req.body && req.body.folder === 'library') ? 'library' : 'assets';
-    const asset = await videoLabService.uploadAsset(req.file, folder);
+    const purpose = req.query.purpose === 'background' ? 'background' : undefined;
+    const asset = await videoLabService.uploadAsset(req.file, folder, purpose);
     sendSuccess(res, asset, 201);
   })
 );

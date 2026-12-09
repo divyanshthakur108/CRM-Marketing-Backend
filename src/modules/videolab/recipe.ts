@@ -2,6 +2,7 @@
  * Engine-independent "edit recipe" for one reel.
  * ffmpeg renders it today; Shotstack / Creatomate / Remotion adapters can render the same recipe later.
  */
+import { normalizeBackground, type BackgroundSettings } from './background.js';
 import { buildCutPlan, type CutStyle } from './cutPlan.js';
 import { buildBrollPlan, extractSpeechBlocks, type RecipeOverlay } from './brollPlan.js';
 import { planSmartEditsWithDirector } from './editDirector.js';
@@ -120,6 +121,8 @@ export interface LabInput {
   musicVolume?: number;
   /** Seconds into the track where the music starts (applied before the loop). Not sent = from the start */
   musicStartOffset?: number;
+  /** Optional picture behind non-9:16 clips and the end-card text. Not sent = today's look */
+  background?: BackgroundSettings;
   facts: LabFacts;
   captions: { language: CaptionLanguage; source?: CaptionSource; lines: string[]; keywords?: string[] };
   editing?: EditingMode;
@@ -183,6 +186,8 @@ export interface EditRecipe {
     logoKey?: string;
   };
   music: { key: string; volume: number; startOffset?: number } | null;
+  /** Only present when a background was chosen (old recipes have none and render as before) */
+  background?: BackgroundSettings;
 }
 
 /** End-card colours per template (from the existing style presets) */
@@ -357,6 +362,7 @@ function assembleVariants(
     // the person's level wins; otherwise the variant keeps its own preset, so old requests render exactly as before
     const musicVolume = input.musicVolume ?? preset.musicVolume;
     const musicStartOffset = input.musicStartOffset ?? 0;
+    const background = normalizeBackground(input.background);
 
     const hasCaptions = source === 'speech' ? cuts.some((c) => c.cues?.length) : lines.length > 0;
     const labelParts = [
@@ -431,6 +437,7 @@ function assembleVariants(
       music: input.musicKey
         ? { key: input.musicKey, volume: musicVolume, ...(musicStartOffset > 0 ? { startOffset: musicStartOffset } : {}) }
         : null,
+      ...(background ? { background } : {}),
     };
   });
 }

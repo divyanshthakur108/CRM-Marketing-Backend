@@ -6,6 +6,7 @@ import { buildEndCardAss, buildMainAss } from './ass.js';
 import { buildZoomExpression, SAME_CLIP_TRANSITION_SECONDS } from './creatorStyle.js';
 import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { escapeFilterPath, probeMedia, runFfmpeg } from '../../utils/ffmpeg.js';
+import { clipFrameFilter, endCardBackdropFilter, loopImageArgs, normalizeBackground } from './background.js';
 import { logger } from '../../config/logger.js';
 
 export interface RenderStep {
@@ -129,7 +130,10 @@ export async function renderRecipeWithFfmpeg(
   const clipPaths = recipe.cuts.map((cut) => localByKey.get(cut.key)!);
   const logoPath = recipe.watermark.logoKey ? await requireLocal(recipe.watermark.logoKey) : undefined;
   const musicPath = recipe.music ? await requireLocal(recipe.music.key) : undefined;
-  note(`Fetch ${localByKey.size} clip(s)${logoPath ? ' + logo' : ''}${musicPath ? ' + music' : ''}`, Date.now() - fetchStarted);
+  const background = normalizeBackground(recipe.background);
+  // 'cover' never shows the picture behind a clip, but the end card still uses it
+  const backgroundPath = background?.key ? await requireLocal(background.key) : undefined;
+  note(`Fetch ${localByKey.size} clip(s)${logoPath ? ' + logo' : ''}${musicPath ? ' + music' : ''}${backgroundPath ? ' + background image' : ''}`, Date.now() - fetchStarted);
   if (recipe.editing === 'smart') {
     note(
       `Smart cut plan: ${recipe.cuts.length} cuts → ` +
@@ -231,12 +235,16 @@ export async function renderRecipeWithFfmpeg(
       '-ss', start.toFixed(3),
       '-i', clipPaths[i],
       ...(probe.hasAudio ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']),
+      ...(backgroundPath && background?.fit !== 'cover' ? loopImageArgs(backgroundPath, end - start, FPS) : []),
       '-t', (end - start).toFixed(3),
       '-filter_complex',
       [
-        `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=luma_radius=40:luma_power=2,setsar=1[bg]`,
-        `[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,setsar=1[fg]`,
-        `[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=${FPS}${vidstabFilter}${colorFilter}${styleGradeFilter},format=yuv420p[v]`,
+        `${clipFrameFilter({
+          w: W,
+          h: H,
+          background,
+          imageInput: backgroundPath && background?.fit !== 'cover' ? (probe.hasAudio ? 1 : 2) : undefined,
+        })},fps=${FPS}${vidstabFilter}${colorFilter}${styleGradeFilter},format=yuv420p[v]`,
         audioChain,
       ].join(';'),
       '-map', '[v]', '-map', '[a]', '-shortest',
@@ -455,17 +463,22 @@ export async function renderRecipeWithFfmpeg(
   );
   const d = recipe.endCard.seconds;
   const accentLineY = logoPath ? 1110 : 890;
+  const endBackdrop = backgroundPath && background ? endCardBackdropFilter({ w: W, h: H, background, imageInput: 0 }) : null;
+  const endBase = endBackdrop ? 'bgv' : '0:v';
   const endParts = [
+    ...(endBackdrop ? [endBackdrop] : []),
     logoPath
-      ? `[1:v]scale='min(420,iw)':-2,format=rgba[lg];[0:v][lg]overlay=(W-w)/2:${logoPath ? 560 : 0}[base]`
-      : `[0:v]null[base]`,
+      ? `[1:v]scale='min(420,iw)':-2,format=rgba[lg];[${endBase}][lg]overlay=(W-w)/2:${logoPath ? 560 : 0}[base]`
+      : `[${endBase}]null[base]`,
     `[base]drawbox=x=420:y=${accentLineY}:w=240:h=6:color=${theme.accent.replace('#', '0x')}@1:t=fill,` +
       `zoompan=z='min(1+0.0009*on,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=${FPS},` +
       `subtitles=filename='${escapeFilterPath(endAssPath)}':fontsdir='${escapeFilterPath(FONTS_DIR)}',` +
       `fade=t=in:st=0:d=0.3,format=yuv420p[v]`,
   ];
   await run(`Build ${d}s end card (${recipe.endCard.template === 'HERITAGE_LUXURY' ? 'Heritage' : 'High-Growth'} template)`, [
-    '-f', 'lavfi', '-i', `color=c=${theme.background.replace('#', '0x')}:s=${W}x${H}:r=${FPS}:d=${d}`,
+    ...(endBackdrop
+      ? loopImageArgs(backgroundPath!, d, FPS)
+      : ['-f', 'lavfi', '-i', `color=c=${theme.background.replace('#', '0x')}:s=${W}x${H}:r=${FPS}:d=${d}`]),
     ...(logoPath ? ['-loop', '1', '-t', String(d), '-i', logoPath] : []),
     '-f', 'lavfi', '-t', String(d), '-i', 'anullsrc=r=48000:cl=stereo',
     '-filter_complex', endParts.join(';'),

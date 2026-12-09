@@ -12,6 +12,7 @@ import { defaultStorage } from '../../storage/localStorage.adapter.js';
 import { validateFileSignature } from '../../utils/fileSignature.js';
 import { probeMedia } from '../../utils/ffmpeg.js';
 import { assertMusicStartOffset } from './musicLibrary.js';
+import { BACKGROUND_KEY, BACKGROUND_MAX_BYTES } from './background.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 
@@ -61,8 +62,21 @@ function detectAudio(buffer: Buffer, mime: string): string | null {
 let renderChain: Promise<void> = Promise.resolve();
 
 export class VideoLabService {
-  public async uploadAsset(file: Express.Multer.File, folder: 'assets' | 'library' = 'assets'): Promise<LabAsset> {
+  public async uploadAsset(
+    file: Express.Multer.File,
+    folder: 'assets' | 'library' = 'assets',
+    purpose?: 'background'
+  ): Promise<LabAsset> {
     const mime = file.mimetype.toLowerCase();
+    if (purpose === 'background') {
+      // A background is a picture only: PNG, JPG or WebP by its real bytes (SVG and everything else refused)
+      if (!/^image\/(png|jpe?g|webp)$/.test(mime)) throw AppError.badRequest('Use a PNG, JPG or WebP image (SVG is not accepted)');
+      if (file.size > BACKGROUND_MAX_BYTES) throw AppError.badRequest('The background image is larger than 10 MB');
+      const sig = validateFileSignature(file.buffer, file.originalname, file.mimetype);
+      if (!sig.valid || sig.type !== 'IMAGE' || !/^(png|jpe?g|webp)$/.test(sig.ext || '')) {
+        throw AppError.badRequest('Use a PNG, JPG or WebP image (SVG is not accepted)');
+      }
+    }
     let kind: LabAssetKind;
     let ext: string;
 
@@ -113,9 +127,13 @@ export class VideoLabService {
   }
 
   public async createRenders(input: LabInput, variants: VariantInput, adminUserId: string): Promise<IVideoLabRender[]> {
-    const keys = [...input.clips.map((c) => c.key), input.logoKey, input.musicKey].filter(Boolean) as string[];
+    const keys = [...input.clips.map((c) => c.key), input.logoKey, input.musicKey, input.background?.key].filter(Boolean) as string[];
     for (const key of keys) {
       if (!LAB_ASSET_KEY.test(key)) throw AppError.badRequest(`Not a Video Lab file: ${key}`);
+    }
+
+    if (input.background?.key && !BACKGROUND_KEY.test(input.background.key)) {
+      throw AppError.badRequest('The background must be an uploaded PNG, JPG or WebP image');
     }
 
     // The start point must lie inside the track: check the real length before anything is queued
