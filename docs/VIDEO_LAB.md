@@ -333,6 +333,16 @@ A typed script spoken by Sarvam and mixed into the reel. **Paid** (about ₹30 p
 - **Page:** `NarrationPicker.tsx`: script box with counter, language, start point, clip-sound choice, the cost line with an approval checkbox (not needed when the voice was made before), "Hear the voice", Remove. Generate stays disabled until a paid voice is approved.
 - Code: `narration.ts` (pure filters/limits + paid synthesis), `ffmpegRenderer.ts` step "Add narration". Tests: `videolab_narration.test.ts`, `videolab_narration_mix.test.ts` (real ffmpeg: the clip sound runs to the end in all three modes).
 
+### Photos as main shots (2026-12-09)
+Photos (PNG/JPG/WebP) and videos can be mixed as **shots** in one timeline, with no speech and no Gemini needed. This is different from *Library B-roll* (photos used as 4 s cutaways during speech), which is unchanged.
+
+- **Request:** `clips[]` accepts up to **15 shots**, of which up to **5 videos** (old requests with 1-5 videos are unchanged). A photo shot is `{ key, filename, kind: 'photo', photoSeconds?: 2.5-4 (default 3), photoMotion?: 'auto'|'zoom-in'|'zoom-out'|'pan'|'none' }`; the key must be an image and `kind: 'photo'` must match it. Upload photos with `POST /assets?purpose=shot` (PNG/JPG/WebP by file signature; SVG refused).
+- **Order and cuts:** with any photo present the reel keeps **the person's order** in every variant (variants do not reorder) and uses every video whole (the AI smart-cut plan is skipped, so nothing is sent to Gemini for the clips). A photo becomes a cut `{ start: 0, end: seconds, kind: 'photo', motion }`; transitions are the same crossfades videos use. Narration length limits count photo seconds.
+- **Look:** a photo that is not 9:16 uses the **same blur-fill filter as clips and the background image** (`clipFrameFilter`), so there are no black bars; the background settings apply to photos too. Then a gentle window moves over it at 30 fps: Auto alternates zoom in / pan / zoom out / pan by photo, Pan alternates direction, None holds still. The photo is shown as it is; no AI changes (the "Illustrative (render)" label rules are unchanged).
+- **Smoothness:** motion uses ffmpeg `perspective` (sub-pixel) on a 2x still with a 1/30 s clock; `zoompan` was tried first and stuttered (uneven frame steps), see `photoShots.ts`.
+- **Page:** "Shots (photos & videos)" list: thumbnail, Photo/Video badge, up/down, remove; photos get a length (2.5-4 s) and a motion choice. Warnings: WhatsApp-quality videos (as before) and photos with a short side under 1080 px.
+- Code: `photoShots.ts` (pure filters and limits), `recipe.ts`, `ffmpegRenderer.ts` ("Photo N" steps), frontend `ShotList.tsx` / `shotUtils.ts`. Tests: `videolab_photo_shots.test.ts` (sizes, each motion, no black bars, order, smoothness, validation, SVG refusal, video-only recipes unchanged). A video-only reel renders frame-for-frame and sample-for-sample identical to before.
+
 ### Variants: "different videos from the same data"
 Variants change only how the video looks. **Facts are never changed.**
 

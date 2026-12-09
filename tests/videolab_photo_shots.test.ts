@@ -7,6 +7,7 @@ import { spawnSync } from 'child_process';
 import { probeMedia, resolveFfmpegBinary, runFfmpeg } from '../src/utils/ffmpeg.js';
 import { buildVariants, type LabInput } from '../src/modules/videolab/recipe.js';
 import { createRendersSchema } from '../src/modules/videolab/routes.js';
+import { videoLabService } from '../src/modules/videolab/service.js';
 import { estimateReelSeconds } from '../src/modules/videolab/narration.js';
 import {
   clampPhotoSeconds,
@@ -250,4 +251,15 @@ describe('a photo shot rendered with real ffmpeg', () => {
     for (let i = 0; i < p1.data.length; i += 11) pd += Math.abs(p1.data[i] - p2.data[i]);
     expect(pd / (p1.data.length / 11)).toBeGreaterThan(0.3);
   }, 120000);
+});
+
+describe('uploading a photo shot', () => {
+  const file = (buffer: Buffer, name: string, mimetype: string) => ({ buffer, originalname: name, mimetype, size: buffer.length }) as Express.Multer.File;
+
+  it('refuses SVG, even when named like a PNG, and files that are not real pictures', async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>');
+    await expect(videoLabService.uploadAsset(file(svg, 'a.svg', 'image/svg+xml'), 'assets', 'shot')).rejects.toThrow(/PNG, JPG or WebP/);
+    await expect(videoLabService.uploadAsset(file(svg, 'a.png', 'image/png'), 'assets', 'shot')).rejects.toThrow(/PNG, JPG or WebP/);
+    await expect(videoLabService.uploadAsset(file(Buffer.from('not an image'), 'a.jpg', 'image/jpeg'), 'assets', 'shot')).rejects.toThrow(/PNG, JPG or WebP/);
+  });
 });
