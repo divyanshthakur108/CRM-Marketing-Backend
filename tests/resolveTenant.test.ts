@@ -5,6 +5,7 @@ import { resolveTenant } from '../src/middleware/resolveTenant.js';
 import { Organization } from '../src/models/Organization.js';
 import { Membership } from '../src/models/Membership.js';
 import { Project } from '../src/models/Project.js';
+import { User } from '../src/models/User.js';
 
 describe('resolveTenant Middleware', () => {
   const dummyAdminId = new Types.ObjectId().toString();
@@ -162,6 +163,10 @@ describe('resolveTenant Middleware', () => {
     vi.spyOn(Membership, 'findOne').mockReturnValue({
       sort: vi.fn().mockResolvedValue(mockMembership),
     } as any);
+
+    // the status check that runs for every normal user request (both are active here)
+    vi.spyOn(User, 'findById').mockReturnValue({ select: vi.fn().mockResolvedValue({ status: 'active' }) } as any);
+    vi.spyOn(Organization, 'findById').mockReturnValue({ select: vi.fn().mockResolvedValue({ status: 'ACTIVE' }) } as any);
 
     const req = {
       user: {

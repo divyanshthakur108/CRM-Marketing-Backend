@@ -24,6 +24,7 @@ import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { verifyGoogleIdToken } from './googleVerify.js';
+import { isOrganizationBlocked, isUserBlocked } from '../../utils/accountStatus.js';
 
 export interface PopulatedMembership {
   _id: unknown;
@@ -308,6 +309,10 @@ export class AuthService {
       });
     }
 
+    if (!user.isPlatformAdmin && isOrganizationBlocked(organization.status)) {
+      throw AppError.forbidden('Organization account is currently inactive.', 'ORGANIZATION_DISABLED');
+    }
+
     return this.createAuthSession(user, organization, membership || undefined, deviceInfo);
   }
 
@@ -350,6 +355,16 @@ export class AuthService {
     const organization = await Organization.findById(payload.organizationId);
     if (!organization) {
       throw AppError.unauthorized('Organization no longer exists', 'ORG_NOT_FOUND');
+    }
+
+    // Disabling a user or suspending an organization must end its sessions, not just block new logins
+    if (isUserBlocked(user.status)) {
+      await RefreshToken.updateMany({ userId: user._id }, { isRevoked: true });
+      throw AppError.forbidden('Your account has been disabled. Please contact support.', 'ACCOUNT_DISABLED');
+    }
+    if (!user.isPlatformAdmin && isOrganizationBlocked(organization.status)) {
+      await RefreshToken.updateMany({ userId: user._id }, { isRevoked: true });
+      throw AppError.forbidden('Organization account is currently inactive.', 'ORGANIZATION_DISABLED');
     }
 
     const membership = await Membership.findOne({

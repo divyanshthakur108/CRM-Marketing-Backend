@@ -3,6 +3,8 @@ import { Types } from 'mongoose';
 import { Membership, IMembership } from '../models/Membership.js';
 import { Organization } from '../models/Organization.js';
 import { Project } from '../models/Project.js';
+import { User } from '../models/User.js';
+import { isOrganizationBlocked, isUserBlocked } from '../utils/accountStatus.js';
 import { AppError } from '../utils/AppError.js';
 
 declare global {
@@ -194,6 +196,18 @@ export const resolveTenant = async (
           'NO_ACTIVE_MEMBERSHIP'
         );
       }
+    }
+
+    // A session issued before the account or organization was disabled must stop working right away
+    const [user, organization] = await Promise.all([
+      User.findById(req.user.userId).select('status'),
+      Organization.findById(membership.organizationId).select('status'),
+    ]);
+    if (user && isUserBlocked(user.status)) {
+      throw AppError.forbidden('Your account has been disabled. Please contact support.', 'ACCOUNT_DISABLED');
+    }
+    if (organization && isOrganizationBlocked(organization.status)) {
+      throw AppError.forbidden('Organization account is currently inactive.', 'ORGANIZATION_DISABLED');
     }
 
     req.organizationId = membership.organizationId.toString();
