@@ -49,8 +49,11 @@ interface Candidate {
   score: number;
 }
 
-type Shot = { space?: string; title?: string; keep?: boolean; bestStart?: number; bestEnd?: number; hookScore?: number; quality?: { score?: number } };
-type Card = { space?: string; title?: string; sourceType?: string; quality?: { score?: number }; shots?: Shot[] };
+/** The AI sometimes files an office-furnished room as a bedroom. Its own description gives it away */
+const mislabelled = (space: string, description = '') => space === 'BEDROOM' && /\boffice\b/i.test(description);
+
+type Shot = { space?: string; description?: string; title?: string; keep?: boolean; bestStart?: number; bestEnd?: number; hookScore?: number; quality?: { score?: number } };
+type Card = { space?: string; description?: string; title?: string; sourceType?: string; quality?: { score?: number }; shots?: Shot[] };
 
 function candidates(assets: PlanAsset[]): Candidate[] {
   const out: Candidate[] = [];
@@ -59,11 +62,11 @@ function candidates(assets: PlanAsset[]): Candidate[] {
     if (asset.status !== 'DONE' || !card) continue;
     if (card.sourceType === 'GRAPHIC_OR_BROCHURE' || card.sourceType === 'SCREENSHOT' || card.sourceType === 'SCREEN_RECORDING') continue;
     if (asset.kind === 'image') {
-      if (card.space) out.push({ asset, space: card.space, title: card.title || '', start: 0, seconds: 3.5, score: card.quality?.score ?? 3 });
+      if (card.space && !mislabelled(card.space, card.description)) out.push({ asset, space: card.space, title: card.title || '', start: 0, seconds: 3.5, score: card.quality?.score ?? 3 });
       continue;
     }
     for (const shot of card.shots || []) {
-      if (shot.keep === false || !shot.space) continue;
+      if (shot.keep === false || !shot.space || mislabelled(shot.space, shot.description)) continue;
       const start = Math.max(0, shot.bestStart ?? 0);
       const best = (shot.bestEnd ?? start + 4) - start;
       out.push({

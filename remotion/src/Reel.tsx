@@ -102,7 +102,8 @@ const Opening: React.FC<{ scene: AnimatedScene; reel: ReelProps }> = ({ scene, r
   const frame = useCurrentFrame();
   const accent = useAccent();
   const kicker = useKicker();
-  const open = interpolate(frame, [0, 28], [50, 0], { ...clamp, easing: Easing.inOut(Easing.cubic) });
+  // the picture is already visible on the first frame, which social apps use as the thumbnail
+  const open = interpolate(frame, [0, 20], [9, 0], { ...clamp, easing: Easing.out(Easing.cubic) });
   return (
     <AbsoluteFill style={{ background: INK }}>
       <AbsoluteFill style={{ clipPath: `inset(${open}% 0 ${open}% 0)` }}><Footage scene={scene} dim={0.12} reverse /></AbsoluteFill>
@@ -131,9 +132,15 @@ const Media: React.FC<{ scene: AnimatedScene }> = ({ scene }) => {
   );
 };
 
-const Stage: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 42%, #2A2213 0%, ${INK} 74%)` }}>{children}</AbsoluteFill>
-);
+/** Background of the drawn screens. It keeps drifting closer, so the picture never looks stuck once the text is in */
+const Stage: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 42%, #2A2213 0%, ${INK} 74%)` }}>
+      <AbsoluteFill style={{ transform: `scale(${1 + frame * 0.00025})`, transformOrigin: "50% 45%" }}>{children}</AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
 
 const Heading: React.FC<{ kicker: string; title: string }> = ({ kicker, title }) => {
   const k = useKicker();

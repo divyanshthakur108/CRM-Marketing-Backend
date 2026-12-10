@@ -537,7 +537,8 @@ export class ReelService {
       speech: o.speech,
       total: o.total,
       closing: {
-        company: o.brand?.company || details.developer,
+        // the developer typed for this property; the workspace's own name only when there is none
+        company: details.developer || o.brand?.company,
         contact: doc.endCard?.contact,
         rera: doc.endCard?.rera,
         logoFile,

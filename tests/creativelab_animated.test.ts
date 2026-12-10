@@ -93,6 +93,16 @@ describe('automatic scene order', () => {
     expect(scenes.find((s) => s.kind === 'map')?.placeIds).toEqual(['details:1']);
   });
 
+  it('does not call a room furnished as an office a bedroom', () => {
+    const room = (id: string, description: string, score: number) => ({
+      _id: id, kind: 'video' as const, status: 'DONE', sha256: id,
+      knowledge: { title: id, sourceType: 'REAL_FOOTAGE', shots: [{ space: 'BEDROOM', description, keep: true, bestStart: 0, bestEnd: 5, quality: { score } }] },
+    });
+    const picked = autoPlan({ brief }, [...assets, room('office', 'A room configured as an office space with a desk.', 5), room('bed', 'A bedroom with a wardrobe.', 3)], true).scenes;
+    expect(picked.find((s) => s.label === 'Bedroom')?.assetId).toBe('bed');
+    expect(picked.map((s) => s.assetId)).not.toContain('office');
+  });
+
   it('uses each file once and says so when there is nothing to use', () => {
     const ids = autoPlan({ brief }, [...assets, { ...assets[2], _id: 'copy' }], true).scenes.map((s) => s.assetId).filter(Boolean);
     expect(new Set(ids).size).toBe(ids.length);
@@ -142,6 +152,18 @@ describe('price and amenities rules', () => {
     await expect(make(p.id, p.media, { kind: 'amenities' }, 'classic')).rejects.toThrow(/animated style/);
     setAnimatedAvailableOverride(false);
     await expect(make(p.id, p.media, { kind: 'amenities' })).rejects.toThrow(/not switched on/);
+  });
+
+  it('closes with the developer named in the property details, not the workspace account', async () => {
+    const closingFor = async (developer?: string) => {
+      const p = await makeProject(developer ? { developer } : {});
+      const reel = { projectId: p.id, scenes: [], template: 'dark-gold', title: 'T', captions: true };
+      const input = await (reelService as unknown as { animatedInput: (d: unknown, o: unknown) => Promise<{ closing: { company?: string } }> })
+        .animatedInput(reel, { timed: [], total: 1, hasVoice: false, brand: { company: 'Platform Administration' } });
+      return input.closing.company;
+    };
+    expect(await closingFor('Royal Green Developers')).toBe('Royal Green Developers');
+    expect(await closingFor()).toBe('Platform Administration');
   });
 
   it('offers an arrangement through the API, only from this project', async () => {
