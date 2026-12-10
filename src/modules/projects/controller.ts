@@ -7,9 +7,15 @@ import {
   updateUnitSchema,
 } from './validation.js';
 import { lookupLocation, mapSearch } from './location.js';
+import { readLocationFromFile } from './locationFromFile.js';
 import { AppError } from '../../utils/AppError.js';
 
 class ProjectController {
+  public locationFromFile = async (req: Request, res: Response): Promise<void> => {
+    if (!req.file) throw AppError.badRequest('Choose a photo or a PDF first.', 'LOCATION_NO_FILE');
+    res.status(200).json({ success: true, data: await readLocationFromFile(req.file) });
+  };
+
   public detectLocation = async (req: Request, res: Response): Promise<void> => {
     const { address, city } = req.body || {};
     const result = await lookupLocation({ address: String(address || '').slice(0, 200), city: String(city || '').slice(0, 80) }, mapSearch);
