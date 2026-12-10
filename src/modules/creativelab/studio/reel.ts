@@ -13,6 +13,7 @@ import { Organization } from '../../../models/Organization.js';
 import { CreativeLabAsset, CreativeLabProject } from '../model.js';
 import { tenantFolder } from '../tenantGuard.js';
 import { reelAudioGraph, resolveReelMusic } from './music.js';
+import { checkReel } from './quality.js';
 import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
 import { factSet, factsFrameSvg, mapFrameSvg, placeOptions, writeFrames } from './synth.js';
 import { CreativeLabReel, CreativeLabVoice, ICreativeLabReel, IReelScene } from './model.js';
@@ -650,6 +651,8 @@ export class ReelService {
         20 * 60 * 1000
       );
 
+      await step('Checking the video', 93);
+      const quality = await checkReel(mp4, { expectedSeconds: total, expectsSound: audio.length > 0, closingSeconds: timed.at(-1)!.visible });
       await step('Saving', 96);
       const buffer = await fsp.readFile(mp4);
       const probe = await probeMedia(mp4);
@@ -659,6 +662,7 @@ export class ReelService {
       doc.sizeBytes = buffer.length;
       doc.durationSeconds = Math.round(probe.durationSeconds * 100) / 100;
       doc.notes = notes;
+      doc.quality = quality;
       doc.status = 'DONE';
       doc.stage = 'Done';
       doc.progress = 100;

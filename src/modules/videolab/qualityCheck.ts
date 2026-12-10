@@ -247,6 +247,32 @@ export function checkCaptionSafeArea(recipe: EditRecipe): QualityCheckItem {
   };
 }
 
+/** One ffmpeg pass that reports black frames, frozen frames and loudness (read with the parse functions above) */
+export async function measureVideo(videoPath: string): Promise<{ stderr: string; durationSeconds: number; hasAudio: boolean }> {
+  const probe = await probeMedia(videoPath);
+  const filterParts = ['[0:v]blackdetect=d=0.5:pic_th=0.98,freezedetect=n=0.003:d=2[v]'];
+  const maps = ['-map', '[v]'];
+  if (probe.hasAudio) {
+    filterParts.push('[0:a]ebur128=peak=true[a]');
+    maps.push('-map', '[a]');
+  }
+  const args = ['-nostats', '-hide_banner', '-i', videoPath, '-filter_complex', filterParts.join(';'), ...maps, '-f', 'null', '-'];
+
+  let stderr = '';
+  await new Promise<void>((resolve, reject) => {
+    const proc = spawnFfmpeg(args);
+    proc.stderr?.on('data', (d: Buffer) => {
+      stderr += d.toString();
+    });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg quality check exited with code ${code}: ${stderr.slice(-400)}`));
+    });
+  });
+  return { stderr, durationSeconds: probe.durationSeconds || 0, hasAudio: probe.hasAudio };
+}
+
 /**
  * Runs ffmpeg quality checks on a rendered video file.
  * Non-blocking on failure: returns a structured QualityCheckResult.
@@ -256,41 +282,7 @@ export async function runQualityCheck(
   recipe: EditRecipe
 ): Promise<QualityCheckResult> {
   try {
-    const probe = await probeMedia(videoPath);
-    const duration = probe.durationSeconds || 0;
-
-    const filterParts = ['[0:v]blackdetect=d=0.5:pic_th=0.98,freezedetect=n=0.003:d=2[v]'];
-    const maps = ['-map', '[v]'];
-    if (probe.hasAudio) {
-      filterParts.push('[0:a]ebur128=peak=true[a]');
-      maps.push('-map', '[a]');
-    }
-
-    const args = [
-      '-nostats',
-      '-hide_banner',
-      '-i',
-      videoPath,
-      '-filter_complex',
-      filterParts.join(';'),
-      ...maps,
-      '-f',
-      'null',
-      '-',
-    ];
-
-    let stderr = '';
-    await new Promise<void>((resolve, reject) => {
-      const proc = spawnFfmpeg(args);
-      proc.stderr?.on('data', (d: Buffer) => {
-        stderr += d.toString();
-      });
-      proc.on('error', reject);
-      proc.on('close', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(`ffmpeg quality check exited with code ${code}: ${stderr.slice(-400)}`));
-      });
-    });
+    const { stderr, durationSeconds: duration, hasAudio } = await measureVideo(videoPath);
 
     const hasSpeech =
       (recipe.captions?.source === 'speech') ||
@@ -299,7 +291,7 @@ export async function runQualityCheck(
 
     const blackCheck = parseBlackdetect(stderr, duration);
     const freezeCheck = parseFreezedetect(stderr, duration, endCardSec);
-    const audioCheck = probe.hasAudio
+    const audioCheck = hasAudio
       ? parseEbur128(stderr, hasSpeech)
       : {
           name: 'Audio Loudness & Peak',

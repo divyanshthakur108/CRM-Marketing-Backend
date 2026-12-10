@@ -98,6 +98,8 @@ export interface ICreativeLabReel extends Document {
   sizeBytes?: number;
   /** Plain-language notes shown to the user (even caption timing, held last frame, ...) */
   notes: string[];
+  /** What the automatic check found in the finished video */
+  quality?: { passed: boolean; checks: Array<{ name: string; status: 'pass' | 'warn' | 'fail'; detail: string }> };
   error?: string;
   renderMs?: number;
   createdAt: Date;
@@ -143,6 +145,10 @@ const reelSchema = new Schema<ICreativeLabReel>(
     durationSeconds: Number,
     sizeBytes: Number,
     notes: { type: [String], default: [] },
+    quality: {
+      type: new Schema({ passed: Boolean, checks: [{ _id: false, name: String, status: String, detail: String }] }, { _id: false }),
+      default: undefined,
+    },
     error: String,
     renderMs: Number,
   },
