@@ -76,7 +76,7 @@ export function buildCleanFilters(o: CleanOptions): { pre: string[]; post: strin
   const f: string[] = [];
 
   if (o.kind === 'video' && o.stabilize && o.transformsPath) {
-    f.push(`vidstabtransform=input=${escapeFilterPath(o.transformsPath)}:smoothing=35:optzoom=1:zoomspeed=0.15:interpol=bicubic`);
+    f.push(`vidstabtransform=input='${escapeFilterPath(o.transformsPath)}':smoothing=35:optzoom=1:zoomspeed=0.15:interpol=bicubic`);
   }
   if (o.kind === 'video') f.push('deflicker=mode=pm:size=10');
 
@@ -147,13 +147,23 @@ export function buildCleanFilter(o: CleanOptions): string {
   return [...pre, ...post].join(',');
 }
 
+/** The upscaler prints a long list of graphics-card details first; keep only the lines that say what went wrong */
+export function esrganErrorDetail(stderr: string, fallback: string): string {
+  const useful = stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('[') && !/^[\d.]+%$/.test(l));
+  return useful.join(' ').slice(-300) || `it stopped without saying why (${fallback.split(/\r?\n/)[0].slice(0, 80)}). Press "Clean again".`;
+}
+
 function runEsrgan(bin: string, input: string, output: string, model: string, scale: number, timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
       bin,
       ['-i', input, '-o', output, '-n', model, '-s', String(scale), '-m', path.join(path.dirname(bin), 'models'), '-f', 'png'],
       { timeout: timeoutMs, maxBuffer: 1024 * 1024 * 16 },
-      (err, _stdout, stderr) => (err ? reject(new Error(`Real-ESRGAN failed: ${String(stderr).slice(-300) || err.message}`)) : resolve())
+      (err, _stdout, stderr) =>
+        err ? reject(new Error(`Real-ESRGAN failed: ${esrganErrorDetail(String(stderr), `exit code ${err.code ?? err.signal ?? 'unknown'}`)}`)) : resolve()
     );
   });
 }
@@ -196,7 +206,7 @@ export async function runCleanup(params: {
   const trimArgs = params.trim ? ['-ss', params.trim.start.toFixed(2), '-to', params.trim.end.toFixed(2)] : [];
   if (params.stabilize) {
     const trf = path.join(params.outDir, `${id}.trf`);
-    await runFfmpeg(['-y', ...trimArgs, '-i', params.input, '-vf', `vidstabdetect=shakiness=8:accuracy=15:stepsize=6:result=${escapeFilterPath(trf)}`, '-f', 'null', '-']);
+    await runFfmpeg(['-y', ...trimArgs, '-i', params.input, '-vf', `vidstabdetect=shakiness=8:accuracy=15:stepsize=6:result='${escapeFilterPath(trf)}'`, '-f', 'null', '-']);
     opts.stabilize = true;
     opts.transformsPath = trf;
   }

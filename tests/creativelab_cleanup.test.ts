@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
-import { buildCleanFilter, buildCleanFilters, describeFixes, measureTilt, targetSize } from '../src/modules/creativelab/cleanup.js';
+import { buildCleanFilter, esrganErrorDetail, buildCleanFilters, describeFixes, measureTilt, targetSize } from '../src/modules/creativelab/cleanup.js';
 import { cleanFixPlan } from '../src/modules/creativelab/knowledge.js';
 
 const bars = async () => {
@@ -52,5 +52,20 @@ describe('clean-up', () => {
     expect(pre.some((x) => x.startsWith('hqdn3d'))).toBe(false);
     expect(post).toEqual(['scale=1070:1920:flags=lanczos', 'unsharp=3:3:0.3:3:3:0', 'format=yuv420p']);
     expect(describeFixes({ kind: 'video', width: 464, height: 832, plan: cleanFixPlan({}), aiUpscale: true }).join(' ')).toContain('Real-ESRGAN');
+  });
+});
+
+describe('Windows paths and upscaler errors', () => {
+  const plan = { orientation: 'ok', tiltDegrees: 0, keystone: 'none', keystoneAmount: 'slight', exposure: 'ok', colourCast: 'none', noise: 'low', blurry: false, clutter: [], notes: '' } as never;
+
+  it('quotes the stabilisation file so a drive letter does not break the ffmpeg filter', () => {
+    const f = buildCleanFilter({ kind: 'video', width: 464, height: 832, plan, stabilize: true, transformsPath: 'D:\\work\\x.trf' });
+    expect(f).toContain("vidstabtransform=input='D\\:/work/x.trf':");
+  });
+
+  it('drops the graphics-card details and progress lines from an upscaler error', () => {
+    const noise = '[0 Intel(R) UHD Graphics]  queueC=0[1]\r\n[1 NVIDIA GeForce RTX 3050]  subgroup=32\r\n12.50%\r\n';
+    expect(esrganErrorDetail(`${noise}vkAllocateMemory failed -2\r\n`, 'exit code 1')).toBe('vkAllocateMemory failed -2');
+    expect(esrganErrorDetail(noise, 'exit code 3221225477')).toContain('exit code 3221225477');
   });
 });
