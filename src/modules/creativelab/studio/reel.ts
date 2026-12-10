@@ -14,6 +14,7 @@ import { CreativeLabAsset, CreativeLabProject } from '../model.js';
 import { tenantFolder } from '../tenantGuard.js';
 import { reelAudioGraph, resolveReelMusic } from './music.js';
 import { checkReel } from './quality.js';
+import { detectPauses, matchLines, retimeVoice, timeScenes, type Span } from './voiceSync.js';
 import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
 import { factSet, factsFrameSvg, mapFrameSvg, placeOptions, writeFrames } from './synth.js';
 import { CreativeLabReel, CreativeLabVoice, ICreativeLabReel, IReelScene } from './model.js';
@@ -151,6 +152,8 @@ export interface AssInput {
   hasMap?: boolean;
   /** Credit line the music licence asks for */
   musicCredit?: string;
+  /** When each scene's line is heard, measured from the recording; captions follow it */
+  speech?: Span[];
 }
 
 /** #RRGGBB → ASS colour digits (BBGGRR), or null when not a valid colour */
@@ -180,9 +183,10 @@ export function buildAss(input: AssInput): string {
       if (s.kind === 'map' || s.kind === 'facts') return; // drawn scenes already carry their own text
       const words = parseCaption(s.caption);
       if (!words.length) return;
-      const from = timed[i].start + input.lead + 0.15;
+      const said = input.speech?.[i];
+      const from = said ? said.from : timed[i].start + input.lead + 0.15;
       const until = timed[i].start + timed[i].visible - (i + 1 < scenes.length ? XFADE + 0.05 : 0.4);
-      const span = Math.max(0.6, until - from - 0.5);
+      const span = said ? Math.max(0.4, Math.min(said.to, until) - from) : Math.max(0.6, until - from - 0.5);
       const times = words.map((_, k) => from + (k * span) / words.length);
       const stampOf = new Map(words.map((w, k) => [w, times[k]] as const));
       const pages = pageWords(words);
@@ -470,13 +474,33 @@ export class ReelService {
         if (!voice.key) throw new Error('The approved voice has no audio file.');
         voiceFile = await defaultStorage.ensureLocal(voice.key);
       }
-      const { timed, total, followsVoice } = planTiming(
+      let plan = planTiming(
         doc.scenes,
         voice?.durationSeconds ? { durationSeconds: voice.durationSeconds, lineChars: voice.lines.map((l) => l.text.length) } : undefined
       );
+      // one line per scene: find the pauses in the recording so each scene shows exactly while its line is spoken
+      let speech: Span[] | undefined;
+      if (voiceFile && voice?.durationSeconds && plan.followsVoice) {
+        try {
+          const spans = matchLines(await detectPauses(voiceFile), voice.lines.map((l) => l.text.length), voice.durationSeconds);
+          if (spans) {
+            const measured = timeScenes(spans, doc.scenes.map((s) => minSeconds(s.kind)), XFADE);
+            const retimed = path.join(work, 'voice.wav');
+            await retimeVoice(voiceFile, spans, measured.timed.map((t) => t.start), retimed);
+            voiceFile = retimed;
+            speech = measured.speech;
+            plan = { timed: measured.timed, total: measured.total, followsVoice: true };
+          }
+        } catch (err) {
+          logger.warn({ err: String(err), id }, 'Creative Lab: could not measure the voice, timing is estimated');
+        }
+      }
+      const { timed, total, followsVoice } = plan;
       if (voice) {
         notes.push(
-          followsVoice
+          speech
+            ? 'Each scene and its caption follow the pauses measured in the voice recording.'
+            : followsVoice
             ? 'Scene lengths follow the narration line by line. Word timing inside a scene is spread evenly, not measured from the recording.'
             : 'The number of scenes and narration lines differ, so scene lengths were kept as set and the voice plays from the start.'
         );
@@ -566,6 +590,7 @@ export class ReelService {
           endCard: doc.endCard ? { contact: doc.endCard.contact, rera: doc.endCard.rera, logo: doc.endCard.logo } : undefined,
           hasMap: doc.scenes.some((s) => s.kind === 'map'),
           musicCredit: doc.music?.credit,
+          speech,
         }),
         'utf8'
       );
