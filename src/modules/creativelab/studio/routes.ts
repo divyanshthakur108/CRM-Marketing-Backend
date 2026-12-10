@@ -12,6 +12,8 @@ import { MAX_SCENES, MIN_SCENE_SECONDS, reelService } from './reel.js';
 import { factSet, narrationDraft, placeNames, placeOptions } from './synth.js';
 import { animatedAvailable } from './animated.js';
 import { autoPlan } from './autoPlan.js';
+import { measureFootage } from './footage.js';
+import { defaultStorage } from '../../../storage/localStorage.adapter.js';
 import { MAX_CHARS, MAX_LINES, VOICE_MODEL, VOICE_NAME, voiceService } from './voice.js';
 
 /**
@@ -131,15 +133,21 @@ router.post(
   })
 );
 
-/** A suggested scene order from what the AI already read in this project's files. No new AI request */
+/**
+ * A suggested scene order from what the AI already read in this project's files, matched to the narration
+ * if one is given, preferring sharp and steady footage. No new AI request; files are only read.
+ */
 router.post(
   '/projects/:id/studio/auto-plan',
-  validate({ body: z.object({ engine: z.enum(['classic', 'animated']).default('classic') }) }),
+  validate({ body: z.object({ engine: z.enum(['classic', 'animated']).default('classic'), voiceId: z.string().regex(/^[a-f0-9]{24}$/i).optional() }) }),
   asyncHandler(async (req: Request, res: Response) => {
     const project = await CreativeLabProject.findById(req.params.id).lean();
     if (!project) throw AppError.notFound('Project not found');
-    const assets = await CreativeLabAsset.find({ projectId: req.params.id }).select('kind status sha256 knowledge cleaned.status').sort({ createdAt: 1 }).lean();
-    sendSuccess(res, autoPlan(project as never, assets as never, req.body.engine === 'animated'));
+    const voice = req.body.voiceId ? await CreativeLabVoice.findOne({ _id: req.body.voiceId, projectId: req.params.id }).select('lines').lean() : null;
+    if (req.body.voiceId && !voice) throw AppError.notFound('Voice not found');
+    const assets = await CreativeLabAsset.find({ projectId: req.params.id }).select('kind key status sha256 knowledge cleaned.status').sort({ createdAt: 1 }).lean();
+    const footage = await measureFootage(assets as never, (key) => defaultStorage.ensureLocal(key));
+    sendSuccess(res, autoPlan(project as never, assets as never, req.body.engine === 'animated', { footage, lines: voice?.lines.map((l) => l.text) }));
   })
 );
 
