@@ -14,6 +14,7 @@ router.use(resolveTenant);
 // Project Endpoints
 router.get('/', authorize('projects:read'), asyncHandler(projectController.listProjects));
 router.post('/', authorize('projects:create'), asyncHandler(projectController.createProject));
+router.post('/detect-location', authorize('projects:read'), asyncHandler(projectController.detectLocation));
 router.get('/:id', authorize('projects:read'), asyncHandler(projectController.getProject));
 router.patch('/:id', authorize('projects:update'), asyncHandler(projectController.updateProject));
 router.post('/:id/submit', authorize('projects:update'), asyncHandler(projectController.submitProject));

@@ -6,9 +6,16 @@ import {
   createUnitSchema,
   updateUnitSchema,
 } from './validation.js';
+import { lookupLocation, mapSearch } from './location.js';
 import { AppError } from '../../utils/AppError.js';
 
 class ProjectController {
+  public detectLocation = async (req: Request, res: Response): Promise<void> => {
+    const { address, city } = req.body || {};
+    const result = await lookupLocation({ address: String(address || '').slice(0, 200), city: String(city || '').slice(0, 80) }, mapSearch);
+    res.status(200).json({ success: true, data: result });
+  };
+
   public listProjects = async (req: Request, res: Response): Promise<void> => {
     if (!req.membership) {
       throw AppError.forbidden('Organization membership required');
