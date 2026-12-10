@@ -18,6 +18,8 @@ export type AssetStatus = 'QUEUED' | 'ANALYZING' | 'DONE' | 'FAILED';
 export type AssetKind = 'image' | 'video';
 
 export interface ICreativeLabProject extends Document {
+  /** Client workspace that owns this project. Missing on older (legacy) test projects: platform admins only. */
+  organizationId?: Types.ObjectId;
   createdBy: Types.ObjectId;
   name: string;
   /** What the tester typed about the project (size, location, price, amenities, ...) */
@@ -113,6 +115,7 @@ export interface CleanedVersion {
 
 const projectSchema = new Schema<ICreativeLabProject>(
   {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     infoText: { type: String, default: '', maxlength: 8000 },
@@ -160,6 +163,7 @@ const projectSchema = new Schema<ICreativeLabProject>(
   { timestamps: true }
 );
 projectSchema.index({ createdAt: -1 });
+projectSchema.index({ organizationId: 1, createdAt: -1 });
 
 const stepSchema = new Schema<AnalysisStep>(
   { name: { type: String, required: true }, ms: { type: Number, default: 0 } },

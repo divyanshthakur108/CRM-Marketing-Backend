@@ -15,8 +15,9 @@ import { logger } from '../../config/logger.js';
 import { parseSceneCuts } from '../videolab/analyze.js';
 import { recordGeminiUsage } from '../videolab/cacheModel.js';
 import { renderMapCard } from './mapCardRender.js';
+import { tenantFolder, tenantFolderFromKey } from './tenantGuard.js';
 import { measureTilt, runCleanup } from './cleanup.js';
-import { AI_PHOTO_USD, aiCleanPhoto, aiSpentUsd } from './aiClean.js';
+import { AI_PHOTO_USD, aiCleanPhoto, aiSpentUsd, keepSigns, sameShape } from './aiClean.js';
 import {
   AnalysisStep,
   CreativeLabAsset,
@@ -66,8 +67,9 @@ let heartbeat: NodeJS.Timeout | undefined;
 export class CreativeLabService {
   // ── Projects ──────────────────────────────────────────────────────────────
 
-  public async createProject(adminUserId: string, name: string, infoText: string): Promise<ICreativeLabProject> {
+  public async createProject(adminUserId: string, name: string, infoText: string, organizationId?: string): Promise<ICreativeLabProject> {
     const project = await CreativeLabProject.create({
+      ...(organizationId ? { organizationId: new Types.ObjectId(organizationId) } : {}),
       createdBy: new Types.ObjectId(adminUserId),
       name,
       infoText,
@@ -111,8 +113,8 @@ export class CreativeLabService {
     await project.save();
   }
 
-  public async listProjects(): Promise<Array<ICreativeLabProject & { assetCount: number }>> {
-    const projects = await CreativeLabProject.find().sort({ createdAt: -1 }).limit(50).lean();
+  public async listProjects(filter: Record<string, unknown> = {}): Promise<Array<ICreativeLabProject & { assetCount: number }>> {
+    const projects = await CreativeLabProject.find(filter).sort({ createdAt: -1 }).limit(50).lean();
     const counts = await CreativeLabAsset.aggregate<{ _id: Types.ObjectId; n: number }>([
       { $match: { projectId: { $in: projects.map((p) => p._id) } } },
       { $group: { _id: '$projectId', n: { $sum: 1 } } },
@@ -162,10 +164,10 @@ export class CreativeLabService {
     if (!/^(jpg|png|webp|mp4|mov|webm)$/.test(ext)) throw AppError.badRequest(`Unsupported file extension: .${ext}`);
 
     const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
-    const key = `creative-lab/assets/${crypto.randomUUID()}.${ext}`;
+    const key = `${tenantFolder(project.organizationId, 'assets')}/${crypto.randomUUID()}.${ext}`;
     const stored = await defaultStorage.upload(
       { buffer: file.buffer, filename: file.originalname, mimetype: file.mimetype },
-      'creative-lab/assets',
+      tenantFolder(project.organizationId, 'assets'),
       key
     );
 
@@ -383,6 +385,49 @@ export class CreativeLabService {
     return doc;
   }
 
+  /** A photo tidied by hand (Gemini website) becomes the file's cleaned version, waiting for approval. */
+  public async attachCleaned(assetId: string, file: { buffer: Buffer; originalname: string; mimetype: string }): Promise<ICreativeLabAsset> {
+    if (!Types.ObjectId.isValid(assetId)) throw AppError.notFound('File not found');
+    const doc = await CreativeLabAsset.findById(assetId);
+    if (!doc) throw AppError.notFound('File not found');
+    if (doc.kind !== 'image') throw AppError.badRequest('Only photos can be attached this way');
+    if (doc.status !== 'DONE') throw AppError.conflict('Wait until the AI has analyzed this file');
+    const state = doc.cleaned?.status;
+    if (state === 'QUEUED' || state === 'WORKING') throw AppError.conflict('This file is being cleaned');
+    if (state === 'APPROVED') throw AppError.conflict('Undo the approval before replacing this cleaned photo');
+    this.checkImage(file);
+
+    const override = (doc.cleaned as { orientationOverride?: FixPlan['orientation'] } | undefined)?.orientationOverride;
+    const turn = override || (doc.fixPlan as FixPlan | undefined)?.orientation || 'ok';
+    let upright = await sharp(await defaultStorage.ensureLocal(doc.key)).rotate().toBuffer();
+    if (turn !== 'ok') upright = await sharp(upright).rotate({ upside_down: 180, turn_left: -90, turn_right: 90 }[turn]).toBuffer();
+    const edited = await sharp(file.buffer).rotate().toBuffer();
+    const [a, b] = await Promise.all([sharp(edited).metadata(), sharp(upright).metadata()]);
+    const size = { width: a.width!, height: a.height! };
+    if (!sameShape(size, { width: b.width!, height: b.height! })) {
+      throw AppError.badRequest(`This picture has a different shape (${size.width}x${size.height}) from the original (${b.width}x${b.height}). Is it the right file?`);
+    }
+    const signed = await keepSigns(await sharp(upright).jpeg({ quality: 95 }).toBuffer(), edited, size.width, size.height);
+    const buffer = await sharp(signed.image).jpeg({ quality: 93 }).toBuffer();
+    const key = `${tenantFolderFromKey(doc.key, 'cleaned')}/${crypto.randomUUID()}.jpg`;
+    const stored = await defaultStorage.upload({ buffer, filename: 'cleaned.jpg', mimetype: 'image/jpeg' }, tenantFolderFromKey(doc.key, 'cleaned'), key);
+    doc.cleaned = {
+      status: 'READY',
+      method: 'ai',
+      costUsd: 0,
+      key,
+      url: stored.url,
+      ...size,
+      previewThumb: `data:image/jpeg;base64,${(await sharp(buffer).resize(320, 320, { fit: 'inside' }).jpeg({ quality: 70 }).toBuffer()).toString('base64')}`,
+      fixes: ['AI-ENHANCED: edited on the Gemini website and attached by hand. Compare carefully before approving.', ...signed.notes],
+      updatedAt: new Date(),
+      ...(override ? { orientationOverride: override } : {}),
+    };
+    doc.markModified('cleaned');
+    await doc.save();
+    return doc;
+  }
+
   private async cleanOne(assetId: string): Promise<void> {
     const doc = await CreativeLabAsset.findById(assetId);
     if (!doc || doc.cleaned?.status !== 'QUEUED') return;
@@ -440,8 +485,8 @@ export class CreativeLabService {
         let upright = await sharp(input).rotate().toBuffer();
         if (plan.orientation !== 'ok') upright = await sharp(upright).rotate({ upside_down: 180, turn_left: -90, turn_right: 90 }[plan.orientation]).toBuffer();
         const result = await aiCleanPhoto({ assetId, image: await sharp(upright).jpeg({ quality: 95 }).toBuffer(), clutter: plan.clutter || [] });
-        const key = `creative-lab/cleaned/${crypto.randomUUID()}.jpg`;
-        const stored = await defaultStorage.upload({ buffer: result.buffer, filename: 'cleaned.jpg', mimetype: 'image/jpeg' }, 'creative-lab/cleaned', key);
+        const key = `${tenantFolderFromKey(doc.key, 'cleaned')}/${crypto.randomUUID()}.jpg`;
+        const stored = await defaultStorage.upload({ buffer: result.buffer, filename: 'cleaned.jpg', mimetype: 'image/jpeg' }, tenantFolderFromKey(doc.key, 'cleaned'), key);
         await set({
           ...(override ? { orientationOverride: override } : {}),
           status: 'READY',
@@ -491,10 +536,10 @@ export class CreativeLabService {
       // 3. Save + preview
       const buffer = await fsp.readFile(output);
       const ext = doc.kind === 'image' ? 'jpg' : 'mp4';
-      const key = `creative-lab/cleaned/${crypto.randomUUID()}.${ext}`;
+      const key = `${tenantFolderFromKey(doc.key, 'cleaned')}/${crypto.randomUUID()}.${ext}`;
       const stored = await defaultStorage.upload(
         { buffer, filename: `cleaned.${ext}`, mimetype: doc.kind === 'image' ? 'image/jpeg' : 'video/mp4' },
-        'creative-lab/cleaned',
+        tenantFolderFromKey(doc.key, 'cleaned'),
         key
       );
       const probe = await probeMedia(output).catch(() => null);
@@ -535,8 +580,8 @@ export class CreativeLabService {
   public async setLogo(projectId: string, file: { buffer: Buffer; originalname: string; mimetype: string }): Promise<ICreativeLabProject> {
     const project = await this.getProjectDoc(projectId);
     const ext = this.checkImage(file);
-    const key = `creative-lab/brand/${crypto.randomUUID()}.${ext}`;
-    const stored = await defaultStorage.upload({ buffer: file.buffer, filename: file.originalname, mimetype: file.mimetype }, 'creative-lab/brand', key);
+    const key = `${tenantFolder(project.organizationId, 'brand')}/${crypto.randomUUID()}.${ext}`;
+    const stored = await defaultStorage.upload({ buffer: file.buffer, filename: file.originalname, mimetype: file.mimetype }, tenantFolder(project.organizationId, 'brand'), key);
     const thumb = await sharp(file.buffer)
       .resize(240, 240, { fit: 'inside' })
       .png()
@@ -740,8 +785,8 @@ export class CreativeLabService {
     ext: string,
     meta: { prompt: string; variant: number; style: MapStyle; source: 'gemini' | 'cloudflare' | 'upload'; model?: string }
   ): Promise<ICreativeLabProject> {
-    const key = `creative-lab/map-cards/${crypto.randomUUID()}.${ext}`;
-    const stored = await defaultStorage.upload({ buffer, filename: `map-card.${ext}`, mimetype: `image/${ext === 'jpg' ? 'jpeg' : ext}` }, 'creative-lab/map-cards', key);
+    const key = `${tenantFolder(project.organizationId, 'map-cards')}/${crypto.randomUUID()}.${ext}`;
+    const stored = await defaultStorage.upload({ buffer, filename: `map-card.${ext}`, mimetype: `image/${ext === 'jpg' ? 'jpeg' : ext}` }, tenantFolder(project.organizationId, 'map-cards'), key);
     project.mapCards = project.mapCards || ([] as unknown as ICreativeLabProject['mapCards']);
     project.mapCards!.unshift({ key, url: stored.url, ...meta, status: 'NEEDS_CHECK', createdAt: new Date() });
     await project.save();
@@ -796,8 +841,8 @@ export class CreativeLabService {
       return existing;
     }
 
-    const key = `creative-lab/results/${crypto.randomUUID()}.mp4`;
-    const stored = await defaultStorage.upload({ buffer: file.buffer, filename: file.filename, mimetype: 'video/mp4' }, 'creative-lab/results', key);
+    const key = `${tenantFolder(project.organizationId, 'results')}/${crypto.randomUUID()}.mp4`;
+    const stored = await defaultStorage.upload({ buffer: file.buffer, filename: file.filename, mimetype: 'video/mp4' }, tenantFolder(project.organizationId, 'results'), key);
     const doc = new CreativeLabResult({
       projectId: project._id,
       createdBy: meta.createdBy ? new Types.ObjectId(meta.createdBy) : undefined,

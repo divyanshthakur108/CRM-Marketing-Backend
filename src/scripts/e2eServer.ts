@@ -1,3 +1,5 @@
+// Must stay first: the E2E test server never uses real credentials or the internet
+import '../utils/testIsolation.js';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../app.js';

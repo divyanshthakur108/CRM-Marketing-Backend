@@ -414,7 +414,16 @@ Steps 1–6 can run on **free tiers and websites** (via the Chrome extension, as
 - Tested on 3 samples (tilted photo, wide-angle street, upside-down shaky video). Tests: `tests/creativelab_cleanup.test.ts`.
 - **Clean all files** (added 2026-12-03): one button queues every file that still needs cleaning, with a before / after list for approval (`POST /admin/creative-lab/projects/:id/clean-all`, test `tests/creativelab_clean_all.test.ts`).
 - **AI photo cleaning** (2026-12-03, off by default, `CREATIVE_LAB_AI_CLEAN`): paid Gemini image edit for photos with a spending limit and sign restore; test `tests/creativelab_ai_clean.test.ts`; design in `docs/superpowers/specs/2026-12-03-ai-photo-cleaning-design.md`. Not yet run against the real API.
+- **Attach AI-tidied photo** (2026-12-03): a photo edited by hand on the Gemini website can be attached as the cleaned version (`POST /admin/creative-lab/assets/:id/cleaned/upload`); labelled AI-ENHANCED, signs restored, waits for approval.
+- **AI tidy closed** (2026-12-03): website batch 1 changed the property in all three redone villa frames, so the originals were kept (details: handover section 4.2).
 - **Not yet:** AI clutter removal for videos (1c below), using `cleaned.url` in reel building (step 2 should use approved cleaned files).
+
+#### Before starting step 2 (reel G): state on 2026-12-03
+- Tests: Creative Lab 36/36; full backend suite 463/464 with outside network blocked (one older showcase_poster failure); frontend type check, page lint and build pass.
+- The villa files are in the lab project "New Test Project" (38 files). All have a cleaned version, **none is approved**.
+- That project's facts are placeholder test text (Test City, 2 BHK, no price). Reel G needs the real TDI facts typed in.
+- Its 4 map cards: 1 approved, 3 need check. The approved card's places must be confirmed as real facts.
+- Green Heights (a different project): 10 cleaned files approved, 1 rejected (original used). Its demo reels are not reel G.
 
 The original plan for this step follows.
 Today the analysis only *describes* problems. Next, it should **fix them before any reel or post uses the file**.
@@ -447,7 +456,11 @@ On each test project (left column, under the facts):
   - Every card starts **Needs check**; Approve needs the "names and numbers are correct" tick.
 - API: `PUT/DELETE /admin/creative-lab/projects/:id/logo`, `PUT .../places`, `GET .../map-card/prompt?style=`, `POST .../map-cards` `{ style: flat|3d, engine: free|gemini }`, `POST .../map-cards/upload`, `POST .../map-cards/:cardId/status`.
 
-### Step 2: Reference-style finishing (reel G)
+### Step 2: Reference-style finishing (reel G): CLOSED 2026-12-04 with limitations
+**Closure (owner approved the reel; senior developer's agreement reported by the owner):** approved video: voiced interiors reel, 30.5 s, 1080x1920, narrator Gemini TTS `Puck`; a dark-and-gold sample is also kept. Both are hand-built outside the app and not published.
+**Done:** local Whisper timings, two-font captions with a gold key word, one grade, clean transitions, facts-only with an "AI voice" label.
+**Carried forward:** fact screens, map card, logo and end card, music, publishing next to reel F, and building from approved cleaned files (the reel uses the original uploads). Interiors only; 464x832 sources.
+
 Goal: the same TDI villa content, but looking like reference R5/R1 in [`REFERENCE_REELS.md`](REFERENCE_REELS.md) (Part C is the checklist).
 1. **Word timings:** run Whisper (word timestamps, free, local) on the Punjabi/Hindi voice tracks → `data/words_*.json`. Fallback: Sarvam text + even spacing per shot.
 2. **"Subtitles" caption style** in `caption_styles.py`: white bold sans, words build up as spoken (max 3 lines), **one key word per phrase in gold serif italic** on its own line (Playfair Display, OFL licence), next phrase ghosts in; text never over a face (bottom-middle over the presenter, top over busy shots); soft dark gradient at the bottom instead of a box.
@@ -461,7 +474,11 @@ Goal: the same TDI villa content, but looking like reference R5/R1 in [`REFERENC
 
 Done when reel G passes the Part C checklist and stays facts-only and labelled.
 
-### Step 3: One voice for Sardar ji (in 3–4 settings)
+### Step 3: One voice for Sardar ji (in 3–4 settings): IN PROGRESS 2026-12-04
+**Decided by the owner:** the standard presenter voice is Gemini TTS `Puck` (saved configuration and four setting scripts). This changes 3a/3b below, which assumed his Veo voice.
+**Done:** one test take covering exterior, living room, kitchen and bedroom. Measured speed and pitch vary between settings; listening approval is pending.
+**Not done:** presenter images and clips in the four settings, and Punjabi lip sync.
+
 - **3a (free, now):** Veo clips 2 and 3 (features; price + call to action), so the whole reel is in his own Veo voice. Prompts are ready in section 8.3.
 - **3b (scalable):** test voice conversion on Colab. Sarvam speaks the correct Punjabi words, then the audio is converted to Sardar ji's voice using his clip-1 audio as the sample. Compare it with 3a by ear. If it's good, any line in any project can use his voice without Veo limits.
 - Keep the **same presenter image** for every project, so he becomes a recognisable "RealCRM presenter".

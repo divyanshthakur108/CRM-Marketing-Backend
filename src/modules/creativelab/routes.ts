@@ -11,6 +11,8 @@ import { getTodayGeminiUsage } from '../videolab/cacheModel.js';
 import { creativeLabService } from './service.js';
 import { IDEA_TAGS } from './knowledge.js';
 import { checkSetup } from './cleanup.js';
+import studioRouter from './studio/routes.js';
+import { guardAssetParam, guardProjectParam, guardResultParam, labTenantAccess, platformAdminOnly, projectListFilter } from './tenantGuard.js';
 
 /**
  * Admin Creative Lab (POC): type a test project's details, upload its photos and videos,
@@ -19,12 +21,12 @@ import { checkSetup } from './cleanup.js';
 const router = Router();
 
 router.use(authenticate);
-router.use((req: Request, _res: Response, next: NextFunction) => {
-  if (!req.user?.isPlatformAdmin) {
-    return next(AppError.forbidden('Platform administrator privileges required', 'PLATFORM_ADMIN_REQUIRED'));
-  }
-  next();
-});
+// Tenant isolation: the client workspace comes from the verified membership, then every :id in a path is
+// checked against it before any handler runs (see tenantGuard.ts)
+router.use(labTenantAccess);
+router.param('id', guardProjectParam);
+router.param('assetId', guardAssetParam);
+router.param('resultId', guardResultParam);
 
 const ALLOWED_MIME = new Set(['video/mp4', 'video/quicktime', 'video/webm', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
 
@@ -56,6 +58,7 @@ const projectSchema = z.object({
 /** Today's Gemini requests vs the daily limit */
 router.get(
   '/usage',
+  platformAdminOnly,
   asyncHandler(async (_req: Request, res: Response) => {
     sendSuccess(res, await getTodayGeminiUsage());
   })
@@ -64,6 +67,7 @@ router.get(
 /** What this machine has installed / configured for Creative Lab (shown as a checklist on the page) */
 router.get(
   '/setup',
+  platformAdminOnly,
   asyncHandler(async (_req: Request, res: Response) => {
     sendSuccess(res, await checkSetup(env));
   })
@@ -79,8 +83,8 @@ router.get(
 
 router.get(
   '/projects',
-  asyncHandler(async (_req: Request, res: Response) => {
-    sendSuccess(res, await creativeLabService.listProjects());
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await creativeLabService.listProjects(projectListFilter(req)));
   })
 );
 
@@ -90,7 +94,7 @@ router.post(
   validate({ body: projectSchema }),
   asyncHandler(async (req: Request, res: Response) => {
     const { name, infoText } = req.body as z.infer<typeof projectSchema>;
-    sendSuccess(res, await creativeLabService.createProject(req.user!.userId, name, infoText), 201);
+    sendSuccess(res, await creativeLabService.createProject(req.user!.userId, name, infoText, req.organizationId), 201);
   })
 );
 
@@ -242,6 +246,16 @@ router.post(
 );
 
 /** Adds a map card made elsewhere (e.g. on the Gemini website with the copied prompt) */
+/** A photo tidied by hand on the Gemini website, attached as the cleaned version (needs approval) */
+router.post(
+  '/assets/:assetId/cleaned/upload',
+  handleImageUpload,
+  asyncHandler(async (req: Request, res: Response) => {
+    if (!req.file) throw AppError.badRequest('No file uploaded (field name: file)');
+    sendSuccess(res, await creativeLabService.attachCleaned(req.params.assetId, req.file), 201);
+  })
+);
+
 router.post(
   '/projects/:id/map-cards/upload',
   handleImageUpload,
@@ -296,5 +310,8 @@ router.delete(
     sendSuccess(res, { deleted: true });
   })
 );
+
+// Video Studio: voice and reel builder (see docs/CREATIVE_LAB_STUDIO_INTEGRATION.md)
+router.use(studioRouter);
 
 export default router;

@@ -155,6 +155,20 @@ export async function restoreSigns(original: Buffer, edited: Buffer, width: numb
   return { image: await sharp(out, { raw: { width, height, channels: 3 } }).png().toBuffer(), restored, unsure };
 }
 
+export const sameShape = (a: { width: number; height: number }, b: { width: number; height: number }) => Math.abs(a.width / a.height / (b.width / b.height) - 1) <= 0.04;
+
+/** Puts the original sign lettering back into an AI-edited picture and says what happened */
+export async function keepSigns(original: Buffer, edited: Buffer, width: number, height: number): Promise<{ image: Buffer; notes: string[] }> {
+  const boxes = await findSigns(original, width, height);
+  if (!boxes) return { image: edited, notes: ['Signs could not be checked: check the sign lettering yourself.'] };
+  if (!boxes.length) return { image: edited, notes: [] };
+  const r = await restoreSigns(original, edited, width, height, boxes);
+  const notes: string[] = [];
+  if (r.restored) notes.push(`Original lettering put back on ${r.restored} sign${r.restored > 1 ? 's' : ''}.`);
+  if (r.unsure) notes.push(`${r.unsure} sign${r.unsure > 1 ? 's' : ''} moved too much to restore: check the sign lettering.`);
+  return { image: r.image, notes };
+}
+
 /** Cleans one upright JPEG. The cost is recorded as soon as the API returns a picture. */
 export async function aiCleanPhoto(input: {
   assetId: string;
@@ -181,18 +195,12 @@ export async function aiCleanPhoto(input: {
   const after = await sharp(edited).metadata();
   const width = after.width!;
   const height = after.height!;
-  if (Math.abs(width / height / (before.width! / before.height!) - 1) > 0.04) {
+  if (!sameShape({ width, height }, { width: before.width!, height: before.height! })) {
     throw new Error(`The AI changed the framing (${before.width}x${before.height} became ${width}x${height}), so the result was not used. Clean again.`);
   }
 
-  const notes = ['AI-ENHANCED: clutter removed and light, colour and sky improved by Gemini. Compare carefully before approving.'];
-  const boxes = await findSigns(input.image, width, height);
-  if (!boxes) notes.push('Signs could not be checked: check the sign lettering yourself.');
-  else if (boxes.length) {
-    const r = await restoreSigns(input.image, edited, width, height, boxes);
-    edited = r.image;
-    if (r.restored) notes.push(`Original lettering put back on ${r.restored} sign${r.restored > 1 ? 's' : ''}.`);
-    if (r.unsure) notes.push(`${r.unsure} sign${r.unsure > 1 ? 's' : ''} moved too much to restore: check the sign lettering.`);
-  }
+  const signed = await keepSigns(input.image, edited, width, height);
+  edited = signed.image;
+  const notes = ['AI-ENHANCED: clutter removed and light, colour and sky improved by Gemini. Compare carefully before approving.', ...signed.notes];
   return { buffer: await sharp(edited).jpeg({ quality: 93 }).toBuffer(), width, height, fixes: notes, costUsd: AI_PHOTO_USD };
 }
