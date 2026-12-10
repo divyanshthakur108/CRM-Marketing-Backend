@@ -12,6 +12,7 @@ import { defaultStorage } from '../../../storage/localStorage.adapter.js';
 import { getTodayGeminiUsage, recordGeminiUsage } from '../../videolab/cacheModel.js';
 import { CreativeLabProject } from '../model.js';
 import { tenantFolder } from '../tenantGuard.js';
+import type { Language } from './synth.js';
 import { CreativeLabVoice, ICreativeLabVoice, IVoiceLine, VoiceStatus } from './model.js';
 
 /**
@@ -36,10 +37,24 @@ const PACE_TEXT: Record<Pace, string> = {
   brisk: 'A little quicker than conversational speed, upbeat, still clear.',
 };
 
-export function buildVoicePrompt(lines: IVoiceLine[], pace: Pace): string {
-  return [
+const SPEAKER: Record<Language, [string, string]> = {
+  pa: [
     'Read the Punjabi transcript below aloud as a young Punjabi Sikh man who presents real estate.',
     'Authentic Punjabi accent and pronunciation, warm, confident and energetic, with natural expression.',
+  ],
+  hi: [
+    'Read the Hindi transcript below aloud as a young Indian man who presents real estate.',
+    'Natural Hindi accent and pronunciation, warm, confident and energetic, with natural expression.',
+  ],
+  en: [
+    'Read the English transcript below aloud as a young Indian man who presents real estate.',
+    'Clear Indian English, warm, confident and energetic, with natural expression.',
+  ],
+};
+
+export function buildVoicePrompt(lines: IVoiceLine[], pace: Pace, language: Language = 'pa'): string {
+  return [
+    ...SPEAKER[language],
     `${PACE_TEXT[pace]} A short breath of about half a second between paragraphs,`,
     'no long silences. Read only the transcript.',
     '',
@@ -112,6 +127,7 @@ export function voiceErrorMessage(err: unknown): string {
 export interface VoiceRequest {
   lines: IVoiceLine[];
   pace?: Pace;
+  language?: Language;
   /** The person confirmed that this uses one free-tier Gemini request */
   confirmFreeRequest?: boolean;
 }
@@ -191,7 +207,7 @@ export class VoiceService {
     }
     const doc = await CreativeLabVoice.create({
       organizationId: project.organizationId,
-      projectId, createdBy: new Types.ObjectId(userId), voiceName: VOICE_NAME, ttsModel: VOICE_MODEL, pace, lines, status: 'WORKING',
+      projectId, createdBy: new Types.ObjectId(userId), voiceName: VOICE_NAME, ttsModel: VOICE_MODEL, pace, language: req.language || 'pa', lines, status: 'WORKING',
     });
     this.chain = this.chain.then(() => this.run(String(doc._id))).catch(() => undefined);
     return doc;
@@ -214,7 +230,7 @@ export class VoiceService {
       await doc.save();
       await recordGeminiUsage(`${doc.ttsModel} (voice)`);
       const synth = synthOverride || geminiSynth;
-      const result = await synth({ prompt: buildVoicePrompt(doc.lines, doc.pace), voiceName: doc.voiceName, model: doc.ttsModel });
+      const result = await synth({ prompt: buildVoicePrompt(doc.lines, doc.pace, doc.language || 'pa'), voiceName: doc.voiceName, model: doc.ttsModel });
       const { buffer, ext } = toPlayable(result);
       const tmp = path.join(os.tmpdir(), `lab-voice-${crypto.randomUUID()}.${ext}`);
       await fsp.writeFile(tmp, buffer);

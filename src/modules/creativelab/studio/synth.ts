@@ -107,11 +107,65 @@ export interface DraftLine {
   caption: string;
 }
 
+export type Language = 'pa' | 'hi' | 'en';
+
+/** The sentences used in a draft, one set per language. Only the facts passed in are ever said. */
+const SAY: Record<Language, {
+  opening: (name: string, where: string) => string;
+  config: (configs: string[]) => string;
+  amenities: (n: number) => string;
+  closing: string;
+  towers: (n: number) => string;
+  floorsPerTower: (n: number) => string;
+  floors: (n: number) => string;
+  units: (n: number) => string;
+  join: (parts: string[]) => string;
+  map: (places: Array<{ name: string; label: string }>) => string;
+}> = {
+  pa: {
+    opening: (name, where) => `ਪੇਸ਼ ਹੈ ${name}, ${where} ਵਿੱਚ ਸਥਿਤ ਰਿਹਾਇਸ਼ੀ ਅਪਾਰਟਮੈਂਟ ਪ੍ਰੋਜੈਕਟ।`,
+    config: (c) => `ਇਸ ਪ੍ਰੋਜੈਕਟ ਵਿੱਚ ${c.join(' ਅਤੇ ')} ਅਪਾਰਟਮੈਂਟ ਹਨ।`,
+    amenities: (n) => `ਇੱਥੇ ${n} ਸੁਵਿਧਾਵਾਂ ਦੀ ਸੂਚੀ ਦਿੱਤੀ ਗਈ ਹੈ।`,
+    closing: 'ਕੀਮਤ ਅਤੇ ਉਪਲਬਧਤਾ ਦੀ ਪੁਸ਼ਟੀ ਲਈ ਡਿਵੈਲਪਰ ਨਾਲ ਸੰਪਰਕ ਕਰੋ।',
+    towers: (n) => `${n} ਟਾਵਰ`,
+    floorsPerTower: (n) => `ਹਰ ਟਾਵਰ ਵਿੱਚ ${n} ਮੰਜ਼ਿਲਾਂ`,
+    floors: (n) => `${n} ਮੰਜ਼ਿਲਾਂ`,
+    units: (n) => `ਕੁੱਲ ${n} ਰਿਹਾਇਸ਼ੀ ਯੂਨਿਟ`,
+    join: (p) => `${p.join(', ')}।`,
+    map: (places) => `ਨਕਸ਼ੇ ਵਿੱਚ ਦੇਖੋ: ${places.map((p) => `${p.name} ${p.label.replace(' km', ' ਕਿਲੋਮੀਟਰ').replace(/ m$/, ' ਮੀਟਰ')}`).join(' ਅਤੇ ')} ਦੀ ਦੂਰੀ ਉੱਤੇ।`,
+  },
+  hi: {
+    opening: (name, where) => `पेश है ${name}, ${where} में स्थित आवासीय अपार्टमेंट प्रोजेक्ट।`,
+    config: (c) => `इस प्रोजेक्ट में ${c.join(' और ')} अपार्टमेंट हैं।`,
+    amenities: (n) => `यहाँ ${n} सुविधाओं की सूची दी गई है।`,
+    closing: 'कीमत और उपलब्धता की पुष्टि के लिए डेवलपर से संपर्क करें।',
+    towers: (n) => `${n} टावर`,
+    floorsPerTower: (n) => `हर टावर में ${n} मंज़िलें`,
+    floors: (n) => `${n} मंज़िलें`,
+    units: (n) => `कुल ${n} आवासीय यूनिट`,
+    join: (p) => `${p.join(', ')}।`,
+    map: (places) => `नक्शे में देखिए: ${places.map((p) => `${p.name} ${p.label.replace(' km', ' किलोमीटर').replace(/ m$/, ' मीटर')}`).join(' और ')} की दूरी पर।`,
+  },
+  en: {
+    opening: (name, where) => `Presenting ${name}, a residential apartment project in ${where}.`,
+    config: (c) => `This project offers ${c.join(' and ')} apartments.`,
+    amenities: (n) => `The project lists ${n} amenities.`,
+    closing: 'Please contact the developer to confirm price and availability.',
+    towers: (n) => `${n} ${n === 1 ? 'tower' : 'towers'}`,
+    floorsPerTower: (n) => `${n} floors in each tower`,
+    floors: (n) => `${n} floors`,
+    units: (n) => `${n} homes in total`,
+    join: (p) => `${p.join(', ')}.`,
+    map: (places) => `On the map: ${places.map((p) => `${p.name} at ${p.label.replace(' km', ' kilometres').replace(/ m$/, ' metres')}`).join(' and ')}.`,
+  },
+};
+
 /**
- * One Punjabi line per scene, built only from the client's own facts. A role without the facts it needs gets an empty line,
- * so nothing is made up. A Punjabi reader should still check the wording.
+ * One line per scene in the chosen language, built only from the client's own facts. A role without the facts it needs
+ * gets an empty line, so nothing is made up. Someone who reads the language should still check the wording.
  */
-export function narrationDraft(project: ProjectLike & { name?: string }, roles: SceneRole[]): DraftLine[] {
+export function narrationDraft(project: ProjectLike & { name?: string }, roles: SceneRole[], language: Language = 'pa'): DraftLine[] {
+  const say = SAY[language];
   const f = factSet(project);
   const places = placeOptions(project);
   const name = f.name || project.name || '';
@@ -119,10 +173,10 @@ export function narrationDraft(project: ProjectLike & { name?: string }, roles: 
   const configs = (((project.brief || {}) as { configurations?: string[] }).configurations || []).slice(0, 3);
   const mediaIdx = roles.map((r, i) => (r.kind === 'media' ? i : -1)).filter((i) => i >= 0);
   const mediaLines: Array<(() => DraftLine) | null> = [];
-  const opening = name && where ? () => ({ text: `ਪੇਸ਼ ਹੈ ${name}, ${where} ਵਿੱਚ ਸਥਿਤ ਰਿਹਾਇਸ਼ੀ ਅਪਾਰਟਮੈਂਟ ਪ੍ਰੋਜੈਕਟ।`, caption: `Presenting *${name},* ${where}.` }) : null;
-  const config = configs.length ? () => ({ text: `ਇਸ ਪ੍ਰੋਜੈਕਟ ਵਿੱਚ ${configs.join(' ਅਤੇ ')} ਅਪਾਰਟਮੈਂਟ ਹਨ।`, caption: `${configs.join(' and ')} *apartments.*` }) : null;
-  const amen = f.amenities.length ? () => ({ text: `ਇੱਥੇ ${f.amenities.length} ਸੁਵਿਧਾਵਾਂ ਦੀ ਸੂਚੀ ਦਿੱਤੀ ਗਈ ਹੈ।`, caption: `${f.amenities.length} listed *amenities.*` }) : null;
-  const closing = () => ({ text: 'ਕੀਮਤ ਅਤੇ ਉਪਲਬਧਤਾ ਦੀ ਪੁਸ਼ਟੀ ਲਈ ਡਿਵੈਲਪਰ ਨਾਲ ਸੰਪਰਕ ਕਰੋ।', caption: 'Confirm price with the *developer.*' });
+  const opening = name && where ? () => ({ text: say.opening(name, where), caption: `Presenting *${name},* ${where}.` }) : null;
+  const config = configs.length ? () => ({ text: say.config(configs), caption: `${configs.join(' and ')} *apartments.*` }) : null;
+  const amen = f.amenities.length ? () => ({ text: say.amenities(f.amenities.length), caption: `${f.amenities.length} listed *amenities.*` }) : null;
+  const closing = () => ({ text: say.closing, caption: 'Confirm price with the *developer.*' });
   mediaIdx.forEach((_, k) => {
     if (k === 0) mediaLines.push(opening);
     else if (k === mediaIdx.length - 1) mediaLines.push(closing);
@@ -137,16 +191,15 @@ export function narrationDraft(project: ProjectLike & { name?: string }, roles: 
       const t = c.find((x) => /tower/i.test(x.label));
       const fl = c.find((x) => /floor/i.test(x.label));
       const u = c.find((x) => /residen/i.test(x.label));
-      if (t) p.push(`${t.value} ਟਾਵਰ`);
-      if (fl) p.push(/per/i.test(fl.label) ? `ਹਰ ਟਾਵਰ ਵਿੱਚ ${fl.value} ਮੰਜ਼ਿਲਾਂ` : `${fl.value} ਮੰਜ਼ਿਲਾਂ`);
-      if (u) p.push(`ਕੁੱਲ ${u.value} ਰਿਹਾਇਸ਼ੀ ਯੂਨਿਟ`);
+      if (t) p.push(say.towers(t.value));
+      if (fl) p.push(/per/i.test(fl.label) ? say.floorsPerTower(fl.value) : say.floors(fl.value));
+      if (u) p.push(say.units(u.value));
       if (!p.length) return { text: '', caption: '' };
-      return { text: `${p.join(', ')}।`, caption: `${t ? `${t.value} towers, ` : ''}${u ? `${u.value} *homes.*` : ''}`.trim() || 'The *project.*' };
+      return { text: say.join(p), caption: `${t ? `${t.value} towers, ` : ''}${u ? `${u.value} *homes.*` : ''}`.trim() || 'The *project.*' };
     }
     const chosen = (r.placeIds?.length ? places.filter((p) => r.placeIds!.includes(p.id)) : places).sort((a, b) => (a.km ?? 99) - (b.km ?? 99)).slice(0, 2);
     if (!chosen.length) return { text: '', caption: '' };
-    const spoken = chosen.map((p) => `${p.name} ${p.label.replace(' km', ' ਕਿਲੋਮੀਟਰ').replace(/ m$/, ' ਮੀਟਰ')}`).join(' ਅਤੇ ');
-    return { text: `ਨਕਸ਼ੇ ਵਿੱਚ ਦੇਖੋ: ${spoken} ਦੀ ਦੂਰੀ ਉੱਤੇ।`, caption: `${chosen.map((p) => `*${p.name}* ${p.label}`).join(' · ')}` };
+    return { text: say.map(chosen), caption: `${chosen.map((p) => `*${p.name}* ${p.label}`).join(' · ')}` };
   });
 }
 

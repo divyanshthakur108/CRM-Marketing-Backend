@@ -23,6 +23,7 @@ export interface ICreativeLabVoice extends Document {
   voiceName: string;
   ttsModel: string;
   pace: 'slow' | 'normal' | 'brisk';
+  language?: 'pa' | 'hi' | 'en';
   lines: IVoiceLine[];
   status: VoiceStatus;
   key?: string;
@@ -43,6 +44,7 @@ const voiceSchema = new Schema<ICreativeLabVoice>(
     voiceName: { type: String, required: true },
     ttsModel: { type: String, required: true },
     pace: { type: String, enum: ['slow', 'normal', 'brisk'], default: 'normal' },
+    language: { type: String, enum: ['pa', 'hi', 'en'], default: 'pa' },
     lines: [{ _id: false, text: { type: String, required: true }, caption: String }],
     status: { type: String, enum: ['WORKING', 'READY', 'APPROVED', 'REJECTED', 'FAILED'], default: 'WORKING', index: true },
     key: String,

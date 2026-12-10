@@ -16,6 +16,7 @@ import { reelAudioGraph, resolveReelMusic } from './music.js';
 import { checkReel } from './quality.js';
 import { detectPauses, matchLines, retimeVoice, timeScenes, type Span } from './voiceSync.js';
 import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
+import { fontForText } from '../../videolab/ass.js';
 import { factSet, factsFrameSvg, mapFrameSvg, placeOptions, writeFrames } from './synth.js';
 import { CreativeLabReel, CreativeLabVoice, ICreativeLabReel, IReelScene } from './model.js';
 
@@ -136,6 +137,11 @@ const stamp = (t: number) => {
   return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
 const assText = (s: string) => s.replace(/[{}\\]/g, '').replace(/\r?\n/g, ' ');
+/** Hindi and Punjabi words need their own font; Latin words keep the style's font */
+const scriptTag = (word: string) => {
+  const font = fontForText(word);
+  return font === 'Noto Sans' ? '' : `\\fn${font}`;
+};
 
 export interface AssInput {
   title: string;
@@ -206,9 +212,10 @@ export function buildAss(input: AssInput): string {
                 const j = flat.indexOf(x);
                 const rest = x.key ? 6 : 0.6;
                 const alpha = j > k ? '\\alpha&HFF&' : j === k ? `\\alpha&HFF&\\blur9\\t(0,190,\\alpha&H00&\\blur${rest})` : `\\alpha&H00&\\blur${rest}`;
+                const script = scriptTag(x.text);
                 return x.key
-                  ? `{\\fnPlayfair Display\\i1\\b0\\fs158\\c${keyColour}\\3c&H1B7FC0&\\bord4\\shad3${alpha}}${assText(x.text)}{\\r}`
-                  : `{${alpha}}${assText(x.text)}{\\r}`;
+                  ? `{${script || '\\fnPlayfair Display\\i1\\b0'}\\fs158\\c${keyColour}\\3c&H1B7FC0&\\bord4\\shad3${alpha}}${assText(x.text)}{\\r}`
+                  : `{${script}${alpha}}${assText(x.text)}{\\r}`;
               })
               .join(' ')
           )

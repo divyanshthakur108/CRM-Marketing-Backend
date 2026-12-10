@@ -26,6 +26,7 @@ const lineSchema = z.object({ text: z.string().trim().max(600), caption: z.strin
 const voiceSchema = z.object({
   lines: z.array(lineSchema).min(1).max(MAX_LINES),
   pace: z.enum(['slow', 'normal', 'brisk']).default('normal'),
+  language: z.enum(['pa', 'hi', 'en']).default('pa'),
   confirmFreeRequest: z.boolean().default(false),
 });
 const voiceStatusSchema = z.object({ status: z.enum(['APPROVED', 'REJECTED', 'READY']) });
@@ -112,14 +113,14 @@ router.get(
   })
 );
 
-/** Punjabi lines built from the project's own facts (templates, no AI, no cost). Empty line = nothing verified to say. */
+/** Lines in the chosen language built from the project's own facts (templates, no AI, no cost). Empty line = nothing verified to say. */
 router.post(
   '/projects/:id/studio/narration-draft',
-  validate({ body: z.object({ scenes: z.array(z.object({ kind: z.enum(['media', 'map', 'facts']), placeIds: z.array(z.string().max(40)).max(6).optional() })).min(1).max(MAX_SCENES) }) }),
+  validate({ body: z.object({ language: z.enum(['pa', 'hi', 'en']).default('pa'), scenes: z.array(z.object({ kind: z.enum(['media', 'map', 'facts']), placeIds: z.array(z.string().max(40)).max(6).optional() })).min(1).max(MAX_SCENES) }) }),
   asyncHandler(async (req: Request, res: Response) => {
     const project = await CreativeLabProject.findById(req.params.id).lean();
     if (!project) throw AppError.notFound('Project not found');
-    sendSuccess(res, { lines: narrationDraft(project as never, req.body.scenes) });
+    sendSuccess(res, { lines: narrationDraft(project as never, req.body.scenes, req.body.language) });
   })
 );
 
