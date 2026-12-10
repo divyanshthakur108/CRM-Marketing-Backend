@@ -1,3 +1,4 @@
+import './config/tempDir.js';
 import { createApp } from './app.js';
 import { connectDB } from './config/db.js';
 import { logger } from './config/logger.js';

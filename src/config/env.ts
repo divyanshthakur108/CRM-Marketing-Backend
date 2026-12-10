@@ -46,6 +46,8 @@ const envSchema = z.object({
   GEMINI_DAILY_LIMIT: z.coerce.number().default(20),
   // Property location lookup. Empty = OpenStreetMap (free, no key)
   GOOGLE_MAPS_API_KEY: z.string().default(''),
+  // Folder for large temporary video files. Empty = the system temp folder
+  RENDER_TEMP_DIR: z.string().optional(),
   AI_MAX_VIDEO_SECONDS_PER_REEL: z.coerce.number().default(25),
   REEL_MUSIC_PATH: z.string().optional(),
   FFMPEG_PATH: z.string().optional(),
@@ -100,6 +102,7 @@ const parseEnv = () => {
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
     GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY || '',
+    RENDER_TEMP_DIR: process.env.RENDER_TEMP_DIR,
     // Legacy value 'mock' is treated as 'none': there is no fake AI mode any more
     AI_PROVIDER: process.env.AI_PROVIDER === 'mock' ? 'none' : ((process.env.AI_PROVIDER as 'gemini' | 'none') || 'gemini'),
     GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite',

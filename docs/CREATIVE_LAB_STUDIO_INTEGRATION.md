@@ -92,3 +92,16 @@ unrelated; it fails the same way without any of my files).
   button, no per-client cost cap besides the voice limit, no automatic draft preparation after upload.
 - **Presenter video and image-to-video** remain manual (Google Flow); no API exists.
 - Chrome run-through of the new screens is still to do (Chrome would not open the test page).
+
+## Video check, voice matching and languages (2026-12-10)
+
+- **Automatic check** (`studio/quality.ts`): every finished reel is checked for a black screen, a frozen picture,
+  missing sound and wrong length. The result is stored on the reel (`quality`) and shown under the video. It never
+  blocks a download.
+- **Captions follow the voice** (`studio/voiceSync.ts`): when there is one narration line per scene, the pauses in the
+  recording are found with ffmpeg (no AI, no cost) and each scene and caption starts with its line. Words inside a
+  line are still spread evenly. If the pauses do not fit the lines, timing is estimated from line length as before.
+- **Languages:** Punjabi (default), Hindi or English for the voice and the drafted lines. Drafted on-screen captions
+  stay in English and can be edited; Hindi and Punjabi captions use their own fonts.
+- **Temporary files:** set `RENDER_TEMP_DIR` (for example `D:/realcrm_render`) to keep large render files off the
+  system drive.
