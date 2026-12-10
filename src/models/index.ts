@@ -27,3 +27,4 @@ export * from './AuditLog.js';
 export * from './UsageLedger.js';
 export * from './Subscription.js';
 export * from './AiStudioBatch.js';
+export * from './FollowUp.js';
