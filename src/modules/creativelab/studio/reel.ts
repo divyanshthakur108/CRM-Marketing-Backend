@@ -12,6 +12,8 @@ import { BrandProfile } from '../../../models/BrandProfile.js';
 import { Organization } from '../../../models/Organization.js';
 import { CreativeLabAsset, CreativeLabProject } from '../model.js';
 import { tenantFolder } from '../tenantGuard.js';
+import { reelAudioGraph, resolveReelMusic } from './music.js';
+import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
 import { factSet, factsFrameSvg, mapFrameSvg, placeOptions, writeFrames } from './synth.js';
 import { CreativeLabReel, CreativeLabVoice, ICreativeLabReel, IReelScene } from './model.js';
 
@@ -146,6 +148,8 @@ export interface AssInput {
   /** Closing card details from the project: shown only when given */
   endCard?: { contact?: string; rera?: string; logo?: boolean };
   hasMap?: boolean;
+  /** Credit line the music licence asks for */
+  musicCredit?: string;
 }
 
 /** #RRGGBB → ASS colour digits (BBGGRR), or null when not a valid colour */
@@ -237,6 +241,7 @@ export function buildAss(input: AssInput): string {
     if (ec?.contact?.trim()) say(end.start + 0.95, end.start + end.visible, 'Small', String.raw`{\pos(540,940)\fad(350,0)\fs54\b1\c` + hi + '}' + assText(ec.contact.trim()));
     if (ec?.rera?.trim()) say(end.start + 1.1, end.start + end.visible, 'Small', String.raw`{\pos(540,1016)\fad(350,0)\fs32}` + `RERA No: ${assText(ec.rera.trim())}`);
     say(end.start + 0.85, end.start + end.visible, 'Small', `{\\pos(540,1535)\\fad(350,0)}${notes.join(' · ')}`);
+    if (input.musicCredit?.trim()) say(end.start + 0.85, end.start + end.visible, 'Small', String.raw`{\pos(540,1480)\fad(350,0)\fs26}` + assText(input.musicCredit.trim()));
   }
 
   return `[Script Info]
@@ -295,6 +300,7 @@ export class ReelService {
       captions?: boolean;
       transition?: string;
       endCard?: boolean;
+      music?: { key: string; volume?: number; startSeconds?: number };
     }
   ): Promise<ICreativeLabReel> {
     const project = await CreativeLabProject.findById(projectId);
@@ -379,6 +385,8 @@ export class ReelService {
       voiceId = voice._id;
     }
 
+    const music = body.music ? await resolveReelMusic(body.music) : undefined;
+
     // closing card: the client's contact and RERA number, only when the project details have them
     const details = factSet(projectLike);
     const logoKey = (project.toObject() as { brand?: { logoKey?: string } }).brand?.logoKey;
@@ -393,6 +401,7 @@ export class ReelService {
       template: body.template === 'clean' ? 'clean' : 'dark-gold',
       scenes,
       voiceId,
+      music,
       transition,
       endCard,
       captions: body.captions !== false,
@@ -555,6 +564,7 @@ export class ReelService {
           brand,
           endCard: doc.endCard ? { contact: doc.endCard.contact, rera: doc.endCard.rera, logo: doc.endCard.logo } : undefined,
           hasMap: doc.scenes.some((s) => s.kind === 'map'),
+          musicCredit: doc.music?.credit,
         }),
         'utf8'
       );
@@ -615,9 +625,22 @@ export class ReelService {
       }
       graph.push(`[${cur}]ass=filename='${escapeFilterPath(ass)}':fontsdir='${escapeFilterPath(FONTS_DIR)}',fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, total - 0.5).toFixed(3)}:d=0.5,format=yuv420p[v]`);
       const audio: string[] = [];
+      let voiceInput: number | undefined;
+      let musicInput: number | undefined;
       if (voiceFile) {
         inputs.push('-i', voiceFile);
-        graph.push(`[${n}:a]adelay=350:all=1,loudnorm=I=-16:TP=-1.5:LRA=11,apad[a]`);
+        voiceInput = n++;
+      }
+      if (doc.music?.key) {
+        const trimmed = path.join(work, 'music.wav');
+        await runFfmpeg(musicTrimArgs(await defaultStorage.ensureLocal(doc.music.key), doc.music.startSeconds, trimmed));
+        // looped, so a short track still covers the whole reel
+        inputs.push('-stream_loop', '-1', '-i', trimmed);
+        musicInput = n++;
+        notes.push(`Music: ${doc.music.name}.${doc.music.credit ? ` ${doc.music.credit}` : ''}`);
+      }
+      if (voiceInput !== undefined || musicInput !== undefined) {
+        graph.push(...reelAudioGraph({ voiceInput, musicInput, volume: doc.music?.volume, total }));
         audio.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000');
       }
       await step('Rendering the final video', 80);

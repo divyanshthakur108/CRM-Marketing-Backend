@@ -36,6 +36,7 @@ const reelSchema = z.object({
   voiceId: z.string().optional(),
   transition: z.enum(['fade', 'wipe', 'reveal', 'blur']).default('fade'),
   endCard: z.boolean().default(true),
+  music: z.object({ key: z.string().max(200), volume: z.number().min(0).max(1).optional(), startSeconds: z.number().min(0).max(3600).optional() }).optional(),
   scenes: z
     .array(
       z.object({

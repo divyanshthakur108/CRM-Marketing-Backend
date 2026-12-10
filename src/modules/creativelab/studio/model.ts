@@ -82,6 +82,8 @@ export interface ICreativeLabReel extends Document {
   template: 'dark-gold' | 'clean';
   scenes: IReelScene[];
   voiceId?: Types.ObjectId;
+  /** Background music mixed into the reel */
+  music?: { key: string; name: string; volume: number; startSeconds: number; credit?: string };
   captions: boolean;
   /** How scenes change: fade, wipe, reveal (circle) or blur */
   transition?: 'fade' | 'wipe' | 'reveal' | 'blur';
@@ -129,6 +131,7 @@ const reelSchema = new Schema<ICreativeLabReel>(
       },
     ],
     voiceId: { type: Schema.Types.ObjectId, ref: 'CreativeLabVoice' },
+    music: { type: new Schema({ key: String, name: String, volume: Number, startSeconds: Number, credit: String }, { _id: false }), default: undefined },
     captions: { type: Boolean, default: true },
     transition: { type: String, enum: ['fade', 'wipe', 'reveal', 'blur'], default: 'fade' },
     endCard: { type: new Schema({ contact: String, rera: String, logo: Boolean }, { _id: false }), default: undefined },
