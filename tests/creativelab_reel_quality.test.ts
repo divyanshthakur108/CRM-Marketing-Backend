@@ -3,7 +3,7 @@ import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { runFfmpeg } from '../src/utils/ffmpeg.js';
-import { checkReel } from '../src/modules/creativelab/studio/quality.js';
+import { checkReel, ignoreStillScreens } from '../src/modules/creativelab/studio/quality.js';
 
 let dir: string;
 const make = async (name: string, video: string, audio?: string) => {
@@ -32,6 +32,11 @@ describe('Studio reel quality check', () => {
     expect(byName(q, 'Picture').status).toBe('pass');
     expect(byName(q, 'Length').status).toBe('pass');
   }, 60000);
+
+  it('does not call a list screen frozen, but still reports other still pictures', () => {
+    const log = ['x freeze_start: 9', 'x freeze_duration: 3', 'x freeze_end: 12', 'x freeze_start: 20', 'x freeze_end: 24'].join('\n');
+    expect(ignoreStillScreens(log, [{ from: 8, to: 14 }])).toBe('x freeze_start: 20\nx freeze_end: 24');
+  });
 
   it('fails a black video', async () => {
     const file = await make('black.mp4', 'color=c=black:size=270x480:rate=24');

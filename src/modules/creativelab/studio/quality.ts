@@ -16,14 +16,36 @@ export interface ReelQuality {
   checks: ReelCheck[];
 }
 
+/** Removes "frozen picture" reports that start inside screens which are meant to hold still (lists, map, price) */
+export function ignoreStillScreens(log: string, still: Array<{ from: number; to: number }>): string {
+  let skipping = false;
+  return log
+    .split('\n')
+    .filter((line) => {
+      const start = /freeze_start:\s*([\d.]+)/.exec(line);
+      if (start) {
+        const t = Number(start[1]);
+        skipping = still.some((s) => t >= s.from && t < s.to);
+        return !skipping;
+      }
+      if (/freeze_(end|duration)/.test(line)) {
+        const drop = skipping;
+        if (/freeze_end/.test(line)) skipping = false;
+        return !drop;
+      }
+      return true;
+    })
+    .join('\n');
+}
+
 export async function checkReel(
   file: string,
-  o: { expectedSeconds: number; expectsSound: boolean; closingSeconds: number }
+  o: { expectedSeconds: number; expectsSound: boolean; closingSeconds: number; stillScreens?: Array<{ from: number; to: number }> }
 ): Promise<ReelQuality> {
   try {
     const { stderr, durationSeconds, hasAudio } = await measureVideo(file);
     const black = parseBlackdetect(stderr, durationSeconds);
-    const frozen = parseFreezedetect(stderr, durationSeconds, o.closingSeconds);
+    const frozen = parseFreezedetect(ignoreStillScreens(stderr, o.stillScreens || []), durationSeconds, o.closingSeconds);
 
     let sound: ReelCheck;
     const heard = hasAudio ? parseEbur128(stderr, o.expectsSound) : null;

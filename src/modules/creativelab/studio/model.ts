@@ -57,12 +57,15 @@ const voiceSchema = new Schema<ICreativeLabVoice>(
 );
 
 export interface IReelScene {
-  /** media = a photo or video of the project; map and facts are drawn from the client's own details */
-  kind?: 'media' | 'map' | 'facts';
+  /** media = a photo or video of the project; the others are drawn from the client's own details */
+  kind?: 'media' | 'map' | 'facts' | 'amenities' | 'price';
   /** Missing for map and facts scenes */
   assetId?: Types.ObjectId;
   /** Map scene: the places shown, copied from the project's details when the reel was made */
-  places?: Array<{ name: string; label: string; km: number }>;
+  places?: Array<{ name: string; label: string; km?: number }>;
+  /** Amenities scene and price scene (animated style only), copied from the project's details */
+  items?: string[];
+  price?: string;
   /** Facts scene: what was shown, copied from the project's details when the reel was made */
   facts?: { counters: Array<{ value: number; label: string }>; chips: string[]; amenities: string[]; rera?: string };
   /** Which version of the file was used: the approved cleaned copy or the untouched original */
@@ -82,6 +85,8 @@ export interface ICreativeLabReel extends Document {
   createdBy: Types.ObjectId;
   title: string;
   template: 'dark-gold' | 'clean';
+  /** classic = ffmpeg (default); animated = Remotion */
+  engine?: 'classic' | 'animated';
   scenes: IReelScene[];
   voiceId?: Types.ObjectId;
   /** Background music mixed into the reel */
@@ -115,10 +120,13 @@ const reelSchema = new Schema<ICreativeLabReel>(
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     title: { type: String, required: true, trim: true, maxlength: 160 },
     template: { type: String, enum: ['dark-gold', 'clean'], default: 'dark-gold' },
+    engine: { type: String, enum: ['classic', 'animated'], default: 'classic' },
     scenes: [
       {
         _id: false,
-        kind: { type: String, enum: ['media', 'map', 'facts'], default: 'media' },
+        kind: { type: String, enum: ['media', 'map', 'facts', 'amenities', 'price'], default: 'media' },
+        items: { type: [String], default: undefined },
+        price: String,
         assetId: { type: Schema.Types.ObjectId, ref: 'CreativeLabAsset' },
         places: [{ _id: false, name: String, label: String, km: Number }],
         facts: {

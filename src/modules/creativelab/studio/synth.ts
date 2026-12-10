@@ -63,6 +63,17 @@ export function placeOptions(project: ProjectLike): PlaceOption[] {
   return out;
 }
 
+/** Every nearby place the details name, with its distance only when one was given (animated map) */
+export function placeNames(project: ProjectLike): Array<{ id: string; name: string; label: string; km?: number }> {
+  const withKm = new Map(placeOptions(project).map((p) => [p.id, p]));
+  const b = (project.brief || {}) as { nearbyPlaces?: Array<{ name?: string }> };
+  const fromDetails = (b.nearbyPlaces || []).map((p, i) => ({ id: `details:${i}`, name: p.name }));
+  const list = fromDetails.length ? fromDetails : (project.places || []).map((p, i) => ({ id: `typed:${i}`, name: p.name }));
+  return list
+    .filter((p): p is { id: string; name: string } => Boolean(p.name?.trim()))
+    .map((p) => ({ id: p.id, name: p.name.trim().slice(0, 48), label: withKm.get(p.id)?.label || '', km: withKm.get(p.id)?.km ?? undefined }));
+}
+
 export interface FactSet {
   counters: Array<{ value: number; label: string }>;
   chips: string[];
@@ -101,7 +112,7 @@ export function factSet(project: ProjectLike): FactSet {
 
 // ── Narration draft (templates over verified facts; no AI, no cost) ─────────────
 
-export type SceneRole = { kind: 'media' | 'map' | 'facts'; placeIds?: string[] };
+export type SceneRole = { kind: 'media' | 'map' | 'facts' | 'amenities' | 'price'; placeIds?: string[] };
 export interface DraftLine {
   text: string;
   caption: string;
@@ -185,6 +196,9 @@ export function narrationDraft(project: ProjectLike & { name?: string }, roles: 
   let mi = 0;
   return roles.map((r) => {
     if (r.kind === 'media') return mediaLines[mi++]?.() ?? { text: '', caption: '' };
+    // these screens show their own text; the user writes a price line if they want one spoken
+    if (r.kind === 'amenities') return amen?.() ?? { text: '', caption: '' };
+    if (r.kind === 'price') return { text: '', caption: '' };
     if (r.kind === 'facts') {
       const p: string[] = [];
       const c = f.counters;

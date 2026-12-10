@@ -5,11 +5,13 @@ import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { AppError } from '../../../utils/AppError.js';
 import { sendSuccess } from '../../../utils/response.js';
 import { getTodayGeminiUsage } from '../../videolab/cacheModel.js';
-import { CreativeLabProject } from '../model.js';
+import { CreativeLabAsset, CreativeLabProject } from '../model.js';
 import { CreativeLabReel, CreativeLabVoice } from './model.js';
 import { guardByProjectOf, guardProjectParam } from '../tenantGuard.js';
 import { MAX_SCENES, MIN_SCENE_SECONDS, reelService } from './reel.js';
-import { factSet, narrationDraft, placeOptions } from './synth.js';
+import { factSet, narrationDraft, placeNames, placeOptions } from './synth.js';
+import { animatedAvailable } from './animated.js';
+import { autoPlan } from './autoPlan.js';
 import { MAX_CHARS, MAX_LINES, VOICE_MODEL, VOICE_NAME, voiceService } from './voice.js';
 
 /**
@@ -37,11 +39,13 @@ const reelSchema = z.object({
   voiceId: z.string().optional(),
   transition: z.enum(['fade', 'wipe', 'reveal', 'blur']).default('fade'),
   endCard: z.boolean().default(true),
+  engine: z.enum(['classic', 'animated']).default('classic'),
   music: z.object({ key: z.string().max(200), volume: z.number().min(0).max(1).optional(), startSeconds: z.number().min(0).max(3600).optional() }).optional(),
   scenes: z
     .array(
       z.object({
-        kind: z.enum(['media', 'map', 'facts']).default('media'),
+        kind: z.enum(['media', 'map', 'facts', 'amenities', 'price']).default('media'),
+        priceConfirmed: z.boolean().optional(),
         assetId: z.string().optional(),
         placeIds: z.array(z.string().max(40)).max(6).optional(),
         source: z.enum(['original', 'cleaned']).default('original'),
@@ -63,7 +67,7 @@ router.get(
     const usage = await getTodayGeminiUsage();
     sendSuccess(res, {
       voice: { available: true, voice: VOICE_NAME, model: VOICE_MODEL, maxLines: MAX_LINES, maxCharacters: MAX_CHARS, freeTierOnly: true, usd: 0, geminiToday: usage },
-      reel: { available: true, templates: ['dark-gold', 'clean'], maxScenes: MAX_SCENES, minSceneSeconds: MIN_SCENE_SECONDS, usd: 0, note: 'Rendered on this server with ffmpeg. No paid service.' },
+      reel: { available: true, animated: animatedAvailable(), templates: ['dark-gold', 'clean'], maxScenes: MAX_SCENES, minSceneSeconds: MIN_SCENE_SECONDS, usd: 0, note: 'Rendered on this server with ffmpeg. No paid service.' },
       presenter: {
         available: false,
         mode: 'manual',
@@ -104,6 +108,9 @@ router.get(
     const typedIgnored = !!(like.places?.length) && placeOptions(like).some((p) => p.source === 'details');
     sendSuccess(res, {
       places: placeOptions(like),
+      placeNames: placeNames(like),
+      amenities: f.amenities.slice(0, 8),
+      price: String((like.brief as { price?: unknown } | undefined)?.price ?? '').trim() || null,
       typedPlacesIgnored: typedIgnored,
       facts: { counters: f.counters, chips: f.chips, amenities: f.amenities.length },
       endCard: { contact: f.contact || null, rera: f.rera || null, logo: Boolean((project as { brand?: { logoKey?: string } }).brand?.logoKey) },
@@ -116,11 +123,23 @@ router.get(
 /** Lines in the chosen language built from the project's own facts (templates, no AI, no cost). Empty line = nothing verified to say. */
 router.post(
   '/projects/:id/studio/narration-draft',
-  validate({ body: z.object({ language: z.enum(['pa', 'hi', 'en']).default('pa'), scenes: z.array(z.object({ kind: z.enum(['media', 'map', 'facts']), placeIds: z.array(z.string().max(40)).max(6).optional() })).min(1).max(MAX_SCENES) }) }),
+  validate({ body: z.object({ language: z.enum(['pa', 'hi', 'en']).default('pa'), scenes: z.array(z.object({ kind: z.enum(['media', 'map', 'facts', 'amenities', 'price']), placeIds: z.array(z.string().max(40)).max(6).optional() })).min(1).max(MAX_SCENES) }) }),
   asyncHandler(async (req: Request, res: Response) => {
     const project = await CreativeLabProject.findById(req.params.id).lean();
     if (!project) throw AppError.notFound('Project not found');
     sendSuccess(res, { lines: narrationDraft(project as never, req.body.scenes, req.body.language) });
+  })
+);
+
+/** A suggested scene order from what the AI already read in this project's files. No new AI request */
+router.post(
+  '/projects/:id/studio/auto-plan',
+  validate({ body: z.object({ engine: z.enum(['classic', 'animated']).default('classic') }) }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const project = await CreativeLabProject.findById(req.params.id).lean();
+    if (!project) throw AppError.notFound('Project not found');
+    const assets = await CreativeLabAsset.find({ projectId: req.params.id }).select('kind status sha256 knowledge cleaned.status').sort({ createdAt: 1 }).lean();
+    sendSuccess(res, autoPlan(project as never, assets as never, req.body.engine === 'animated'));
   })
 );
 

@@ -17,7 +17,9 @@ import { checkReel } from './quality.js';
 import { detectPauses, matchLines, retimeVoice, timeScenes, type Span } from './voiceSync.js';
 import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
 import { fontForText } from '../../videolab/ass.js';
-import { factSet, factsFrameSvg, mapFrameSvg, placeOptions, writeFrames } from './synth.js';
+import { factSet, factsFrameSvg, mapFrameSvg, placeNames, placeOptions, writeFrames } from './synth.js';
+import { animatedAvailable, renderAnimated, type AnimatedInput } from './animated.js';
+import { sfxCues, writeSfxTrack } from './sfx.js';
 import { CreativeLabReel, CreativeLabVoice, ICreativeLabReel, IReelScene } from './model.js';
 
 /**
@@ -32,7 +34,11 @@ export const MIN_SCENE_SECONDS = 2;
 /** Drawn scenes need time for their animation to play */
 export const MIN_MAP_SECONDS = 6;
 export const MIN_FACTS_SECONDS = 4;
-const minSeconds = (kind?: string) => (kind === 'map' ? MIN_MAP_SECONDS : kind === 'facts' ? MIN_FACTS_SECONDS : MIN_SCENE_SECONDS);
+export const MIN_AMENITIES_SECONDS = 5;
+export const MIN_PRICE_SECONDS = 4;
+const DRAWN_MINIMUM: Record<string, number> = { map: MIN_MAP_SECONDS, facts: MIN_FACTS_SECONDS, amenities: MIN_AMENITIES_SECONDS, price: MIN_PRICE_SECONDS };
+const isDrawnKind = (kind?: string) => Boolean(kind && DRAWN_MINIMUM[kind]);
+const minSeconds = (kind?: string) => (kind && DRAWN_MINIMUM[kind]) || MIN_SCENE_SECONDS;
 const XFADE_NAME: Record<NonNullable<ICreativeLabReel['transition']>, string> = { fade: 'fade', wipe: 'smoothleft', reveal: 'circleopen', blur: 'hblur' };
 const DEFAULT_ACCENT = '#E0B44D';
 export const MAX_SCENES = 14;
@@ -307,7 +313,8 @@ export class ReelService {
     body: {
       title: string;
       template?: string;
-      scenes: Array<Omit<Partial<IReelScene>, 'assetId' | 'places' | 'facts'> & { assetId?: string; placeIds?: string[] }>;
+      engine?: string;
+      scenes: Array<Omit<Partial<IReelScene>, 'assetId' | 'places' | 'facts' | 'items' | 'price'> & { assetId?: string; placeIds?: string[]; priceConfirmed?: boolean }>;
       voiceId?: string;
       captions?: boolean;
       transition?: string;
@@ -326,12 +333,47 @@ export class ReelService {
     }
 
     // the opening and the closing card sit on real footage
-    if (body.scenes[0].kind === 'map' || body.scenes[0].kind === 'facts' || body.scenes.at(-1)!.kind === 'map' || body.scenes.at(-1)!.kind === 'facts') {
-      throw AppError.badRequest('Start and end the reel with a photo or video. Move the map and facts scenes to the middle.', 'REEL_EDGE_SCENES');
+    if (isDrawnKind(body.scenes[0].kind) || isDrawnKind(body.scenes.at(-1)!.kind)) {
+      throw AppError.badRequest('Start and end the reel with a photo or video. Move the map, facts and other drawn screens to the middle.', 'REEL_EDGE_SCENES');
+    }
+    const engine = body.engine === 'animated' ? 'animated' : 'classic';
+    if (engine === 'animated' && !animatedAvailable()) {
+      throw AppError.badRequest('The animated style is not switched on for this server.', 'REEL_NO_ANIMATED');
+    }
+    if (engine === 'classic' && body.scenes.some((s) => s.kind === 'amenities' || s.kind === 'price')) {
+      throw AppError.badRequest('The amenities and price screens need the animated style.', 'REEL_NEEDS_ANIMATED');
     }
     const projectLike = project.toObject() as { brief?: Record<string, unknown>; places?: Array<{ name?: string; distance?: { value?: number; unit?: string } }> };
     const scenes: IReelScene[] = [];
+    const length = (value: unknown, fallback: number, min: number) => {
+      const d = Number(value);
+      return Number.isFinite(d) ? Math.min(14, Math.max(min, d)) : fallback;
+    };
     for (const raw of body.scenes) {
+      const drawn = { source: 'original' as const, startSeconds: 0, motion: 'push' as const, caption: raw.caption ? String(raw.caption).slice(0, 220) : undefined };
+      if (raw.kind === 'amenities') {
+        const items = factSet(projectLike).amenities.slice(0, 8);
+        if (!items.length) throw AppError.badRequest('The project details list no amenities. Add them to the project first.', 'REEL_NO_AMENITIES');
+        scenes.push({ ...drawn, kind: 'amenities', items, durationSeconds: length(raw.durationSeconds, 6, MIN_AMENITIES_SECONDS) });
+        continue;
+      }
+      if (raw.kind === 'price') {
+        // the number always comes from the project's details, and a person has to say it is right
+        const price = String((projectLike.brief as { price?: unknown } | undefined)?.price ?? '').trim();
+        if (!price) throw AppError.badRequest('The project details have no price. Add it to the project first.', 'REEL_NO_PRICE');
+        if (raw.priceConfirmed !== true) throw AppError.badRequest(`Confirm that the price "${price}" is correct before showing it.`, 'REEL_PRICE_NOT_CONFIRMED');
+        scenes.push({ ...drawn, kind: 'price', price: price.slice(0, 40), durationSeconds: length(raw.durationSeconds, 5, MIN_PRICE_SECONDS) });
+        continue;
+      }
+      if (raw.kind === 'map' && engine === 'animated') {
+        // the animated map names places; a distance is shown only where the details give one
+        const all = placeNames(projectLike);
+        const wanted = all.filter((o) => raw.placeIds?.includes(o.id));
+        const places = (wanted.length ? wanted : all).slice(0, 6).map((o) => ({ name: o.name, label: o.label, km: o.km }));
+        if (!places.length) throw AppError.badRequest('The project details name no nearby places.', 'REEL_NO_PLACES');
+        scenes.push({ ...drawn, kind: 'map', places, durationSeconds: length(raw.durationSeconds, 7, MIN_MAP_SECONDS) });
+        continue;
+      }
       if (raw.kind === 'map') {
         // distances come from the project's own details, never from the request
         const options = placeOptions(projectLike);
@@ -411,6 +453,7 @@ export class ReelService {
       createdBy: new Types.ObjectId(userId),
       title: title.slice(0, 160),
       template: body.template === 'clean' ? 'clean' : 'dark-gold',
+      engine,
       scenes,
       voiceId,
       music,
@@ -444,6 +487,63 @@ export class ReelService {
       { projectId, status: 'WORKING', updatedAt: { $lt: new Date(Date.now() - 10 * 60 * 1000) } },
       { status: 'FAILED', error: 'The server restarted while this voice was being made. Make it again.' }
     );
+  }
+
+  /** Everything the animated template shows, read from this reel and its own project */
+  private async animatedInput(
+    doc: ICreativeLabReel,
+    o: { timed: Timed[]; speech?: Span[]; total: number; brand?: { accent?: string | null; company?: string }; hasVoice: boolean }
+  ): Promise<AnimatedInput> {
+    const project = await CreativeLabProject.findById(doc.projectId);
+    const plain = (project?.toObject() || {}) as { brief?: Record<string, unknown>; brand?: { logoKey?: string } };
+    const details = factSet(plain);
+    const brief = (plain.brief || {}) as { propertyType?: string; configurations?: string[] };
+    const scenes: AnimatedInput['scenes'] = [];
+    for (const s of doc.scenes) {
+      const base = { kind: s.kind, label: s.label, caption: s.caption, aiEnhanced: s.aiEnhanced };
+      if (isDrawnKind(s.kind)) {
+        scenes.push({
+          ...base,
+          places: s.places?.map((p) => ({ name: p.name, label: p.label })),
+          items: s.items ? [...s.items] : undefined,
+          price: s.price,
+          facts: s.facts ? { counters: s.facts.counters.map((c) => ({ value: c.value, label: c.label })), chips: [...s.facts.chips] } : undefined,
+        });
+        continue;
+      }
+      // only a file that belongs to this reel's project
+      const asset = s.assetId ? await CreativeLabAsset.findOne({ _id: s.assetId, projectId: doc.projectId }) : null;
+      if (!asset) throw new Error('A picked file was removed from the project.');
+      const key = s.source === 'cleaned' && asset.cleaned?.status === 'APPROVED' && asset.cleaned.key ? asset.cleaned.key : asset.key;
+      scenes.push({ ...base, media: { file: await defaultStorage.ensureLocal(key), kind: asset.kind, startSeconds: s.startSeconds } });
+    }
+    const logoFile = doc.endCard?.logo && plain.brand?.logoKey ? await defaultStorage.ensureLocal(plain.brand.logoKey).catch(() => undefined) : undefined;
+    const labels = [
+      'Real property footage',
+      ...(o.hasVoice ? ['AI voice'] : []),
+      ...(doc.scenes.some((s) => s.aiEnhanced) ? ['AI-enhanced images'] : []),
+      ...(doc.scenes.some((s) => s.kind === 'map') ? ['Schematic map, not to scale'] : []),
+    ];
+    return {
+      template: doc.template,
+      accent: /^#[0-9a-f]{6}$/i.test(o.brand?.accent || '') ? o.brand!.accent! : DEFAULT_ACCENT,
+      title: doc.title,
+      propertyType: brief.propertyType || undefined,
+      where: [details.locality, details.city].filter(Boolean).join(', ') || undefined,
+      homes: (brief.configurations || []).slice(0, 3).join(' & ') || undefined,
+      captions: doc.captions,
+      scenes,
+      timed: o.timed,
+      speech: o.speech,
+      total: o.total,
+      closing: {
+        company: o.brand?.company || details.developer,
+        contact: doc.endCard?.contact,
+        rera: doc.endCard?.rera,
+        logoFile,
+        notes: [labels.join(' · '), ...(doc.music?.credit ? [doc.music.credit] : [])],
+      },
+    };
   }
 
   private async render(id: string) {
@@ -515,6 +615,69 @@ export class ReelService {
         notes.push('No voice: captions are spread evenly across each scene.');
       }
 
+      // voice, music and (animated style) sound effects; `first` is the number of the first free ffmpeg input
+      const soundtrack = async (first: number) => {
+        const inputs: string[] = [];
+        const graph: string[] = [];
+        let n = first;
+        let voiceInput: number | undefined;
+        let musicInput: number | undefined;
+        if (voiceFile) {
+          inputs.push('-i', voiceFile);
+          voiceInput = n++;
+        }
+        if (doc.music?.key) {
+          const trimmed = path.join(work, 'music.wav');
+          await runFfmpeg(musicTrimArgs(await defaultStorage.ensureLocal(doc.music.key), doc.music.startSeconds, trimmed));
+          // looped, so a short track still covers the whole reel
+          inputs.push('-stream_loop', '-1', '-i', trimmed);
+          musicInput = n++;
+          notes.push(`Music: ${doc.music.name}.${doc.music.credit ? ` ${doc.music.credit}` : ''}`);
+        }
+        const chosen = voiceInput !== undefined || musicInput !== undefined;
+        if (chosen) graph.push(...reelAudioGraph({ voiceInput, musicInput, volume: doc.music?.volume, total }));
+        const cues = doc.engine === 'animated' ? sfxCues(doc.scenes, timed) : [];
+        if (cues.length) {
+          const fx = path.join(work, 'sfx.wav');
+          await writeSfxTrack(cues, total, fx);
+          inputs.push('-i', fx);
+          if (chosen) {
+            graph[graph.length - 1] = graph[graph.length - 1].replace(/\[a\]$/, '[main]');
+            graph.push(`[main][${n}:a]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]`);
+          } else graph.push(`[${n}:a]anull[a]`);
+        }
+        const map = graph.length ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'] : [];
+        return { inputs, graph, map, chosen };
+      };
+
+      const mp4 = path.join(work, 'reel.mp4');
+      let expectsSound = false;
+      if (doc.engine === 'animated') {
+        await step('Preparing the animated scenes', 8);
+        const silent = path.join(work, 'silent.mp4');
+        const input = await this.animatedInput(doc, { timed, speech, total, brand, hasVoice: Boolean(voiceFile) });
+        let shown = 8;
+        let saving: Promise<unknown> = Promise.resolve();
+        await renderAnimated(
+          input,
+          work,
+          silent,
+          (percent) => {
+            const progress = 10 + Math.round(percent * 0.75);
+            if (progress >= shown + 5) {
+              shown = progress;
+              saving = saving.then(() => step('Animating', progress)).catch(() => undefined);
+            }
+          },
+          { scale: sizeOverride ? sizeOverride.width / 1080 : undefined }
+        );
+        await saving;
+        notes.push('Animated style with sound effects.');
+        await step('Adding sound', 88);
+        const sound = await soundtrack(1);
+        expectsSound = sound.chosen;
+        await runFfmpeg(['-y', '-i', silent, ...sound.inputs, ...(sound.graph.length ? ['-filter_complex', sound.graph.join(';')] : []), '-map', '0:v', ...sound.map, '-c:v', 'copy', '-t', total.toFixed(3), '-movflags', '+faststart', mp4]);
+      } else {
       // 1. one clip per scene
       const clips: string[] = [];
       for (let i = 0; i < doc.scenes.length; i++) {
@@ -527,7 +690,7 @@ export class ReelService {
           const where = [details.locality, details.city].filter(Boolean).join(', ');
           const pattern = await writeFrames(path.join(work, `draw${i}`), nFrames, { width: W, height: H }, (t) =>
             scene.kind === 'map'
-              ? mapFrameSvg({ t, len: timed[i].len, name: doc.title, locality: where || undefined, accent, places: (scene.places || []).map((p) => ({ name: p.name, label: p.label, km: p.km })) })
+              ? mapFrameSvg({ t, len: timed[i].len, name: doc.title, locality: where || undefined, accent, places: (scene.places || []).map((p) => ({ name: p.name, label: p.label, km: p.km as number })) })
               : factsFrameSvg({ t, len: timed[i].len, name: doc.title, accent, facts: { counters: scene.facts?.counters || [], chips: scene.facts?.chips || [], amenities: scene.facts?.amenities || [], rera: scene.facts?.rera } }),
             FPS
           );
@@ -657,34 +820,21 @@ export class ReelService {
         }
       }
       graph.push(`[${cur}]ass=filename='${escapeFilterPath(ass)}':fontsdir='${escapeFilterPath(FONTS_DIR)}',fade=t=in:st=0:d=0.4,fade=t=out:st=${Math.max(0, total - 0.5).toFixed(3)}:d=0.5,format=yuv420p[v]`);
-      const audio: string[] = [];
-      let voiceInput: number | undefined;
-      let musicInput: number | undefined;
-      if (voiceFile) {
-        inputs.push('-i', voiceFile);
-        voiceInput = n++;
-      }
-      if (doc.music?.key) {
-        const trimmed = path.join(work, 'music.wav');
-        await runFfmpeg(musicTrimArgs(await defaultStorage.ensureLocal(doc.music.key), doc.music.startSeconds, trimmed));
-        // looped, so a short track still covers the whole reel
-        inputs.push('-stream_loop', '-1', '-i', trimmed);
-        musicInput = n++;
-        notes.push(`Music: ${doc.music.name}.${doc.music.credit ? ` ${doc.music.credit}` : ''}`);
-      }
-      if (voiceInput !== undefined || musicInput !== undefined) {
-        graph.push(...reelAudioGraph({ voiceInput, musicInput, volume: doc.music?.volume, total }));
-        audio.push('-map', '[a]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000');
-      }
+      const sound = await soundtrack(n);
+      expectsSound = sound.chosen;
+      inputs.push(...sound.inputs);
+      graph.push(...sound.graph);
       await step('Rendering the final video', 80);
-      const mp4 = path.join(work, 'reel.mp4');
       await runFfmpeg(
-        [...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', ...audio, '-t', total.toFixed(3), '-r', String(FPS), '-c:v', 'libx264', '-profile:v', 'high', '-crf', '17', '-preset', 'medium', '-movflags', '+faststart', '-y', mp4],
+        [...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', ...sound.map, '-t', total.toFixed(3), '-r', String(FPS), '-c:v', 'libx264', '-profile:v', 'high', '-crf', '17', '-preset', 'medium', '-movflags', '+faststart', '-y', mp4],
         20 * 60 * 1000
       );
+      }
 
       await step('Checking the video', 93);
-      const quality = await checkReel(mp4, { expectedSeconds: total, expectsSound: audio.length > 0, closingSeconds: timed.at(-1)!.visible });
+      const quality = await checkReel(mp4, { expectedSeconds: total, expectsSound, closingSeconds: timed.at(-1)!.visible,
+        stillScreens: timed.filter((_, i) => isDrawnKind(doc.scenes[i].kind)).map((t) => ({ from: t.start, to: t.start + t.len })),
+      });
       await step('Saving', 96);
       const buffer = await fsp.readFile(mp4);
       const probe = await probeMedia(mp4);

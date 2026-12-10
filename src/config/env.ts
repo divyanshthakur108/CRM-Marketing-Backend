@@ -48,6 +48,9 @@ const envSchema = z.object({
   GOOGLE_MAPS_API_KEY: z.string().default(''),
   // Folder for large temporary video files. Empty = the system temp folder
   RENDER_TEMP_DIR: z.string().optional(),
+  // Animated reel style (Remotion). Off unless true. REMOTION_BROWSER = path to Chrome if it is not in the usual place
+  CREATIVE_LAB_ANIMATED: z.boolean().default(false),
+  REMOTION_BROWSER: z.string().optional(),
   AI_MAX_VIDEO_SECONDS_PER_REEL: z.coerce.number().default(25),
   REEL_MUSIC_PATH: z.string().optional(),
   FFMPEG_PATH: z.string().optional(),
@@ -103,6 +106,8 @@ const parseEnv = () => {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
     GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY || '',
     RENDER_TEMP_DIR: process.env.RENDER_TEMP_DIR,
+    CREATIVE_LAB_ANIMATED: process.env.CREATIVE_LAB_ANIMATED === 'true',
+    REMOTION_BROWSER: process.env.REMOTION_BROWSER,
     // Legacy value 'mock' is treated as 'none': there is no fake AI mode any more
     AI_PROVIDER: process.env.AI_PROVIDER === 'mock' ? 'none' : ((process.env.AI_PROVIDER as 'gemini' | 'none') || 'gemini'),
     GEMINI_TEXT_MODEL: process.env.GEMINI_TEXT_MODEL || 'gemini-3.5-flash-lite',
