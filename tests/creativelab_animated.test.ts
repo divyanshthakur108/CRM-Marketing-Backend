@@ -27,7 +27,13 @@ const brief = {
 describe('animated template input', () => {
   it('times caption words to the spoken line', () => {
     const words = captionWords('Modern *kitchen*', { start: 10, visible: 5 }, { from: 11, to: 13 });
-    expect(words).toEqual([{ text: 'Modern', key: false, at: 30 }, { text: 'kitchen', key: true, at: 60 }]);
+    // "kitchen" is the longer word, so it starts a little before halfway
+    expect(words).toEqual([{ text: 'Modern', key: false, at: 30 }, { text: 'kitchen', key: true, at: 58 }]);
+  });
+
+  it('colours every word between the stars gold', () => {
+    const words = captionWords('*3 & 4 BHK* homes', { start: 0, visible: 4 });
+    expect(words.map((w) => [w.text, w.key])).toEqual([['3', true], ['&', true], ['4', true], ['BHK', true], ['homes', false]]);
   });
 
   it('turns seconds into frames and keeps only the file names of this job', () => {

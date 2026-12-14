@@ -500,7 +500,7 @@ export class ReelService {
     const brief = (plain.brief || {}) as { propertyType?: string; configurations?: string[] };
     const scenes: AnimatedInput['scenes'] = [];
     for (const s of doc.scenes) {
-      const base = { kind: s.kind, label: s.label, caption: s.caption, aiEnhanced: s.aiEnhanced };
+      const base = { kind: s.kind, label: s.label, caption: s.caption, aiEnhanced: s.aiEnhanced, motion: s.motion };
       if (isDrawnKind(s.kind)) {
         scenes.push({
           ...base,

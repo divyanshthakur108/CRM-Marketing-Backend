@@ -7,6 +7,7 @@ export type AnimatedScene = {
   file?: string;
   video?: boolean;
   label?: string;
+  motion?: "push" | "pull" | "drift" | "tilt";
   words?: Word[];
   aiEnhanced?: boolean;
   places?: Array<{ name: string; label?: string }>;

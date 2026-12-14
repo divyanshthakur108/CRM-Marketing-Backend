@@ -41,7 +41,11 @@ export interface PlanOptions {
 
 const OUTSIDE = ['EXTERIOR_ELEVATION', 'AERIAL'];
 const INSIDE = ['ENTRANCE_LOBBY', 'LIVING', 'DINING', 'KITCHEN', 'BEDROOM', 'BATHROOM', 'BALCONY_TERRACE', 'STAIRCASE', 'AMENITY'];
-const MOTIONS = ['push', 'drift', 'pull', 'tilt'] as const;
+/** The camera move that suits each kind of shot: walk in through a door, glide along a room, move in on details */
+const MOVE: Record<string, PlannedScene['motion']> = {
+  EXTERIOR_ELEVATION: 'tilt', AERIAL: 'pull', ENTRANCE_LOBBY: 'push', LIVING: 'drift', DINING: 'drift', KITCHEN: 'drift',
+  BEDROOM: 'pull', BATHROOM: 'push', BALCONY_TERRACE: 'push', STAIRCASE: 'tilt', AMENITY: 'drift',
+};
 
 interface Room {
   topic: Topic;
@@ -156,7 +160,13 @@ export function autoPlan(
     return sizes.length ? `*${sizes.join(' & ')} BHK* homes` : '';
   };
 
-  let n = 0;
+  let last: PlannedScene['motion'] | undefined;
+  /** never the same move twice in a row */
+  const moveFor = (space: string) => {
+    const wanted = MOVE[space] || 'push';
+    last = wanted !== last ? wanted : wanted === 'push' ? 'pull' : 'push';
+    return last;
+  };
   /** `shown` = picked because its description shows the topic: keep the AI's start, where that is in the picture */
   const media = (c: Candidate, label: string, text: string, seconds = c.seconds, shown = false): PlannedScene => {
     const measured = footage?.get(String(c.asset._id));
@@ -167,7 +177,7 @@ export function autoPlan(
       source: c.asset.cleaned?.status === 'APPROVED' ? 'cleaned' : 'original',
       startSeconds: Math.round(start * 10) / 10,
       durationSeconds: Math.round(seconds * 2) / 2,
-      motion: MOTIONS[n++ % MOTIONS.length],
+      motion: moveFor(c.space),
       label,
       caption: text,
     };

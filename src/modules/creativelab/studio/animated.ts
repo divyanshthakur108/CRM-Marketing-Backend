@@ -9,7 +9,8 @@ import path from 'path';
 import { spawn } from 'child_process';
 import sharp from 'sharp';
 import { env } from '../../../config/env.js';
-import { runFfmpeg } from '../../../utils/ffmpeg.js';
+import { escapeFilterPath, runFfmpeg } from '../../../utils/ffmpeg.js';
+import { logger } from '../../../config/logger.js';
 
 export const ANIMATED_FPS = 30;
 const REMOTION_DIR = path.resolve(process.cwd(), 'remotion');
@@ -38,6 +39,8 @@ export interface AnimatedInput {
     label?: string;
     caption?: string;
     aiEnhanced?: boolean;
+    /** The camera move chosen for this scene */
+    motion?: string;
     media?: { file: string; kind: 'image' | 'video'; startSeconds: number };
     places?: Array<{ name: string; label?: string }>;
     items?: string[];
@@ -50,12 +53,29 @@ export interface AnimatedInput {
   closing: { company?: string; contact?: string; rera?: string; logoFile?: string; notes: string[] };
 }
 
-/** Caption words with the frame (inside the scene) on which each appears: while spoken, or spread evenly */
+/**
+ * Caption words with the frame (inside the scene) on which each appears. They follow the spoken line, and a
+ * longer word is given more of its time. Without a voice they are spread over the first half of the scene.
+ * *Stars* mark the gold words; they may wrap several: "*3 & 4 BHK* homes".
+ */
 export function captionWords(caption: string, scene: { start: number; visible: number }, said?: { from: number; to: number }) {
-  const tokens = caption.split(/\s+/).filter(Boolean);
+  let gold = false;
+  const words = caption.split(/\s+/).filter(Boolean).map((t) => {
+    const stars = t.split('*').length - 1;
+    const key = gold || stars > 0;
+    if (stars % 2) gold = !gold;
+    return { text: t.replace(/\*/g, ''), key };
+  });
   const from = said ? said.from - scene.start : 0.5;
   const span = said ? Math.max(0.4, said.to - said.from) : Math.max(0.6, scene.visible * 0.55);
-  return tokens.map((t, k) => ({ text: t.replace(/\*/g, ''), key: t.includes('*'), at: Math.round((from + (k * span) / tokens.length) * ANIMATED_FPS) }));
+  const weight = words.map((w) => w.text.length + 1);
+  const all = weight.reduce((n, w) => n + w, 0);
+  let before = 0;
+  return words.map((w, k) => {
+    const at = Math.round((from + (before / all) * span) * ANIMATED_FPS);
+    before += weight[k];
+    return { ...w, at };
+  });
 }
 
 /** What the template receives. `files` are the names inside the private folder, by scene index */
@@ -79,6 +99,7 @@ export function buildProps(input: AnimatedInput, files: Array<{ file: string; vi
         file: files[i]?.file,
         video: files[i]?.video,
         label: s.label,
+        motion: s.motion,
         words: input.captions && s.caption?.trim() ? captionWords(s.caption, t, input.speech?.[i]) : undefined,
         aiEnhanced: s.aiEnhanced,
         places: s.places?.map((p) => ({ name: p.name, label: p.label })),
@@ -111,6 +132,22 @@ const rendererEnv = (): NodeJS.ProcessEnv =>
   ) as NodeJS.ProcessEnv;
 
 /** Renders the silent video into `out`. `work` is this job's temporary folder */
+/**
+ * Smooths hand shake: the camera's movement is measured first, then corrected, zooming in just enough to hide
+ * the edges. Returns the filter to put in front of the others, or nothing if this ffmpeg cannot do it.
+ */
+export async function stabiliser(file: string, startSeconds: number, seconds: number, transforms: string): Promise<string> {
+  // quoted and escaped: a Windows path has a colon, which ffmpeg would read as the next option
+  const at = `'${escapeFilterPath(transforms)}'`;
+  try {
+    await runFfmpeg(['-y', '-ss', String(startSeconds), '-t', seconds.toFixed(3), '-i', file, '-an', '-vf', `vidstabdetect=shakiness=7:accuracy=15:result=${at}`, '-f', 'null', '-']);
+    return `vidstabtransform=input=${at}:smoothing=20:optzoom=1:interpol=bicubic,`;
+  } catch (err) {
+    logger.warn({ error: (err as Error).message }, 'Clip could not be stabilised');
+    return '';
+  }
+}
+
 export async function renderAnimated(
   input: AnimatedInput,
   work: string,
@@ -133,10 +170,11 @@ export async function renderAnimated(
     } else if (m.kind === 'video') {
       const seconds = input.timed[i].len + 0.2;
       const name = `m${i}.mp4`;
+      const steady = await stabiliser(m.file, m.startSeconds, seconds, path.join(work, `m${i}.trf`));
       // cut to the part used, full-screen size; the last frame is held if the clip is short
       await runFfmpeg([
         '-y', '-ss', String(m.startSeconds), '-i', m.file, '-an',
-        '-vf', `scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=${ANIMATED_FPS},unsharp=3:3:0.4${grade},tpad=stop_mode=clone:stop_duration=${Math.ceil(seconds)}`,
+        '-vf', `${steady}scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=${ANIMATED_FPS},unsharp=3:3:0.4${grade},tpad=stop_mode=clone:stop_duration=${Math.ceil(seconds)}`,
         '-t', seconds.toFixed(3), '-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-pix_fmt', 'yuv420p', path.join(publicDir, name),
       ]);
       files.push({ file: name, video: true });
