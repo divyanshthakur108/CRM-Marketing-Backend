@@ -185,3 +185,47 @@ or text. Veo is not used in Creative Lab. A video started on a property keeps th
 
 **Not done / limits.** No new hard delete. Upload storage paths stay `creative-lab/<orgId>/<kind>/<uuid>` (no
 per-property folder). Two old projects with no client stay visible to platform admins only.
+
+## Clip library, Phase 1: original videos and analysis (Step 5, 2026-12-14)
+
+Branch `feature/creative-lab-clips` (both repos). This phase only stores originals, checks them for free, and shows what
+the AI found. Cutting clips, the clip grid and the timeline composer come in later phases.
+
+**Collections** (lab database, `clips/model.ts`): `creativelabsources` (one original: file, ffprobe details, free checks,
+AI moments, the raw AI answer, warnings) and `creativelabjobs` (type `ingest` or `analyse`, status, percent, stage, attempts,
+step log including each AI call). Both carry `organizationId` and `projectId`. Nothing existing changed.
+
+**Flow**
+1. `POST /projects/:id/sources` announces a file (type, size and the 1 GB / 20 minute limits are checked first), then
+   `PUT .../sources/:sourceId/parts/:n` sends 8 MB parts (a part can be sent again; `GET .../upload-status` lists what arrived),
+   then `POST .../complete`.
+2. Job `ingest` joins the parts, writes the original ONCE to `creative-lab/<orgId>/sources/<uuid>.<ext>` (sha256 kept),
+   reads resolution, fps, codec, duration and orientation with ffprobe, and runs the free checks (`clips/prepass.ts`):
+   hard shot cuts (ffmpeg scene filter) and, per second, sharpness, brightness and camera jerk. Stretches that are blurry,
+   shaky or dark are listed. Same file twice in one property gives a warning.
+3. `GET .../analyse/estimate` shows requests (1), model, seconds sent (max 10 minutes), tokens and today's usage.
+   `POST .../analyse` with `{approve:true}` is the approval; without it the API answers 400 `APPROVAL_REQUIRED` and
+   nothing is sent. Job `analyse` makes a small 640 px, 5 fps copy WITHOUT sound, sends only that to Gemini (one request,
+   inline), and stores the answer as it came back (`GET .../raw-ai`).
+4. `clips/analysis.ts` checks the answer: times inside the video, start before end, categories from the fixed list,
+   scores 0 to 1, boundaries within 0.6 s moved onto a detected cut, moments over 15 s cut to 15 s, moments under 2 s,
+   mostly weak footage, or the same view as a better moment are marked `dropped` with the reason. Dropped moments stay
+   visible, so nothing is hidden. Thumbnails come from the original.
+5. `POST .../retry`: a failed upload processing is retried for free from the parts on the server. A failed analysis keeps
+   earlier results and needs approval again.
+
+**Jobs** (`clips/jobs.ts`): the database is the queue; one job at a time in this server process; on start-up
+(`resumeJobs`, `src/index.ts`) running jobs go back to the queue, up to 3 attempts, then FAILED with a message. A restart in
+the middle of an analysis therefore repeats that job, and the user is not charged twice because the usage counter is only
+bumped by an actual Gemini call. The UI polls every 2 s while something is running.
+
+**Guarantees:** the original is never rewritten after it is READY (a test compares its sha256 before and after analysis); all
+routes sit behind the same tenant guard (another client, or another property's id in the URL, answers 404); an archived
+property takes no uploads; a property with a running clip job cannot be archived.
+
+**Settings:** `SOURCE_VIDEO_MAX_MB` (default 1024) and `SOURCE_VIDEO_MAX_MINUTES` (default 20), documented in `.env.example`.
+No new dependency (ffmpeg and ffprobe are already required).
+
+**Limits:** only the first 10 minutes are measured and analysed. Gemini's timestamps are approximate, which is why
+boundaries snap to cuts. The token numbers are an estimate from Google's published video rate; the price is not shown
+because it depends on the account's current Gemini rates.
