@@ -9,6 +9,7 @@ import { startWorkerLoop, stopWorker } from './worker.js';
 import { resumeJobs } from './modules/creativelab/clips/jobs.js';
 import { markStaleRenders } from './modules/creativelab/clips/timeline.js';
 import './modules/creativelab/clips/service.js';
+import { creativeLabService } from './modules/creativelab/service.js';
 import mongoose from 'mongoose';
 
 // Environment configurations loaded from .env
@@ -22,6 +23,10 @@ async function bootstrap() {
     if (env.NODE_ENV !== 'test') {
       rollingScheduler.startDailyScheduler();
       startWorkerLoop().catch((err) => logger.error({ err }, 'Worker loop error'));
+      // photos that could not be analysed because every AI service was busy
+      if (env.AI_FALLBACK_ENABLED) {
+        setInterval(() => void creativeLabService.runDueRetries().catch((err) => logger.error({ err }, 'Could not retry analyses')), 60 * 1000).unref();
+      }
       // clip library jobs that were running when the server stopped continue (or fail after 3 tries)
       markStaleRenders().then((n) => n && logger.info(`Marked ${n} unfinished timeline render(s) as failed (free to run again)`)).catch((err) => logger.error({ err }, 'Could not check timeline renders'));
       resumeJobs().then((n) => n && logger.info(`Resumed ${n} clip library job(s)`)).catch((err) => logger.error({ err }, 'Could not resume clip library jobs'));

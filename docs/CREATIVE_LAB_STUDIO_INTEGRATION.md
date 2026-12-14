@@ -326,3 +326,25 @@ All free (ffmpeg and sharp on this server). No new AI call: the only paid call i
 - Every attempt that reaches Google is counted, retries included.
 - A busy service (503) is tried once more. A per-minute rate limit is not retried. After Google reports its daily quota is used up, that model gets no requests for 30 minutes (kept in memory; a restart clears it).
 - Errors now say what happened: busy, rate limit, daily limit, no network, unreadable answer, a problem on Google's side, or Google's own reason.
+
+## Backup AI services, local photo checks and retry queue (2026-12-14)
+
+**Switch:** `AI_FALLBACK_ENABLED=false` by default. Off: photo analysis uses Gemini only, as before.
+
+**Order:** Gemini, then Groq (`qwen/qwen3.8-27b`), then OpenRouter (`google/gemma-4-31b-it:free`). A service without a key is skipped. Used for photo knowledge cards only; video analysis, the clean-up plan, storyboards, captions, voice and image generation stay on Gemini.
+
+**Moves on when** the service is busy (503), rate limited (429), out of requests, too slow (90 s), has a server or network fault, or answers in the wrong shape. It does **not** move on when Gemini refuses the photo itself (safety block, bad input).
+
+**Limits:** `GROQ_DAILY_LIMIT` (200) and `OPENROUTER_DAILY_LIMIT` (45) are hard stops, counted in `AiProviderUsage`. A backup gets one retry for a passing fault, none for 429. After 3 failures a service is left alone for 2 minutes; after a daily-limit or key error, 30 minutes.
+
+**Free tiers checked 2026-12-14** (they change; check again before relying on them): Groq 30 requests/min, 1,000/day, 8,000 tokens/min, 200,000 tokens/day for the Qwen model, so only a few photos per minute. OpenRouter free models 20/min and 50/day without bought credit, failed calls included.
+
+**Privacy.** Switching on sends a smaller copy of the photo (no camera metadata) and the property notes, with phone numbers and email addresses removed, to the service used. Groq states it does not keep inference data by default, may log up to 30 days for reliability and abuse checks, and offers Zero Data Retention in its Data Controls. OpenRouter requests are sent with `data_collection: deny`, so hosts that may train on data are not used; this may leave a free model with no host, which shows as "model not available". Get the client's agreement before switching on, and enable Zero Data Retention in Groq.
+
+**Retry queue:** with the switch on, a photo that fails for a passing reason is tried again after 2, 10 and 60 minutes, then stays Failed. Archived properties wait. The file and its data are never removed.
+
+**Local checks (free, OpenCV):** at upload each photo gets blur, too dark, too bright, small size and look-alike (difference hash, same property only) notes. They warn only; nothing is rejected, and similar photos are still analysed. An identical file is still answered from the earlier result without an AI request.
+
+**Admin:** `GET /api/v1/admin/creative-lab/ai-providers` and the "AI services" line on the Creative Lab page show state, model, requests today, limit and last problem. No keys.
+
+**New package:** `@techstark/opencv-js` (WebAssembly, loaded on first use).

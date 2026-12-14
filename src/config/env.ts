@@ -44,6 +44,14 @@ const envSchema = z.object({
   GEMINI_VIDEO_MODEL: z.string().default('veo-2.0-generate-001'),
   AI_DAILY_COST_CAP_USD: z.coerce.number().default(25.0),
   GEMINI_DAILY_LIMIT: z.coerce.number().default(20),
+  // Free fallback services for photo analysis when Gemini cannot answer. Off unless switched on.
+  AI_FALLBACK_ENABLED: z.boolean().default(false),
+  GROQ_API_KEY: z.string().default(''),
+  GROQ_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'),
+  GROQ_DAILY_LIMIT: z.coerce.number().default(200),
+  OPENROUTER_API_KEY: z.string().default(''),
+  OPENROUTER_VISION_MODEL: z.string().default('google/gemma-4-31b-it:free'),
+  OPENROUTER_DAILY_LIMIT: z.coerce.number().default(45),
   // Property location lookup. Empty = OpenStreetMap (free, no key)
   GOOGLE_MAPS_API_KEY: z.string().default(''),
   // Folder for large temporary video files. Empty = the system temp folder
@@ -107,6 +115,13 @@ const parseEnv = () => {
     CORS_ORIGIN: process.env.CORS_ORIGIN,
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
     GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+    AI_FALLBACK_ENABLED: /^(1|true|on)$/i.test(process.env.AI_FALLBACK_ENABLED || ''),
+    GROQ_API_KEY: process.env.GROQ_API_KEY || '',
+    GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || undefined,
+    GROQ_DAILY_LIMIT: process.env.GROQ_DAILY_LIMIT || undefined,
+    OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || '',
+    OPENROUTER_VISION_MODEL: process.env.OPENROUTER_VISION_MODEL || undefined,
+    OPENROUTER_DAILY_LIMIT: process.env.OPENROUTER_DAILY_LIMIT || undefined,
     GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY || '',
     RENDER_TEMP_DIR: process.env.RENDER_TEMP_DIR,
     CREATIVE_LAB_ANIMATED: process.env.CREATIVE_LAB_ANIMATED === 'true',

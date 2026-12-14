@@ -8,6 +8,7 @@ import { AppError } from '../../utils/AppError.js';
 import { sendSuccess } from '../../utils/response.js';
 import { env } from '../../config/env.js';
 import { getTodayGeminiUsage } from '../videolab/cacheModel.js';
+import { aiOrchestrator } from '../ai/providers/aiProviderOrchestrator.js';
 import { creativeLabService } from './service.js';
 import { IDEA_TAGS } from './knowledge.js';
 import { checkSetup } from './cleanup.js';
@@ -65,6 +66,15 @@ router.get(
   platformAdminOnly,
   asyncHandler(async (_req: Request, res: Response) => {
     sendSuccess(res, await getTodayGeminiUsage());
+  })
+);
+
+/** Which AI services can answer, and what each has used today. No keys, no client data. */
+router.get(
+  '/ai-providers',
+  platformAdminOnly,
+  asyncHandler(async (_req: Request, res: Response) => {
+    sendSuccess(res, { fallbackEnabled: env.AI_FALLBACK_ENABLED, providers: await aiOrchestrator.vision.status() });
   })
 );
 

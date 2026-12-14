@@ -17,6 +17,7 @@ import { FalAiProvider } from './falAiProvider.js';
 import { ReplicateAiProvider } from './replicateAiProvider.js';
 import { GeminiAIProvider } from './geminiProvider.js';
 import { EnhancedLocalProvider } from './enhancedLocalProvider.js';
+import { createVisionRouter } from '../fallback/index.js';
 
 /**
  * Routes each AI task to the right provider:
@@ -33,6 +34,7 @@ export class AIProviderOrchestrator implements IAIProvider {
   private replicateProvider = new ReplicateAiProvider();
   private geminiProvider = new GeminiAIProvider();
   private localProvider = new EnhancedLocalProvider();
+  public readonly vision = createVisionRouter(this.geminiProvider);
 
   public isConfigured(): boolean {
     return this.geminiProvider.isConfigured();
@@ -60,8 +62,16 @@ export class AIProviderOrchestrator implements IAIProvider {
     return this.geminiProvider;
   }
 
-  public generateJson<T = unknown>(prompt: string, options?: GenerateJsonOptions): Promise<T> {
-    return this.geminiProvider.generateJson<T>(prompt, options);
+  public async generateJson<T = unknown>(prompt: string, options?: GenerateJsonOptions): Promise<T> {
+    const images = options?.images || [];
+    if (options?.fallback && env.AI_FALLBACK_ENABLED && images.length && images.every((i) => (i.mimeType || 'image/jpeg').startsWith('image/'))) {
+      const answer = await this.vision.run({ prompt, images, feature: options.feature || 'AI analysis', validate: options.validate });
+      options.onProvider?.({ provider: answer.provider, model: answer.model });
+      return answer.data as T;
+    }
+    const data = await this.geminiProvider.generateJson<T>(prompt, options);
+    options?.onProvider?.({ provider: 'gemini', model: env.GEMINI_TEXT_MODEL });
+    return data;
   }
 
   public generateCaption(data: CaptionPromptData): Promise<GeneratedCaptionResult> {

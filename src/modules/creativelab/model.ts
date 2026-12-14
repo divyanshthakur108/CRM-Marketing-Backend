@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Types } from 'mongoose';
+import type { PhotoCheck } from './quality.js';
 import type { FixPlan, ImageKnowledge, NearbyPlace, ProjectBrief, VideoKnowledge } from './knowledge.js';
 
 /**
@@ -79,6 +80,11 @@ export interface ICreativeLabAsset extends Document {
   hasAudio?: boolean;
   /** Small preview image (data URL) for the list */
   previewThumb?: string;
+  /** Free checks made on this server: blur, exposure, size, near-duplicate */
+  localCheck?: PhotoCheck;
+  /** When analysis will be tried again because every AI service was busy */
+  retryAt?: Date;
+  retryCount?: number;
   status: AssetStatus;
   knowledge?: ImageKnowledge | VideoKnowledge;
   /** Knowledge copied from an identical file analyzed before (no Gemini request used) */
@@ -194,6 +200,9 @@ const assetSchema = new Schema<ICreativeLabAsset>(
     durationSeconds: Number,
     hasAudio: Boolean,
     previewThumb: String,
+    localCheck: { type: Schema.Types.Mixed },
+    retryAt: { type: Date, index: true },
+    retryCount: Number,
     status: { type: String, enum: ['QUEUED', 'ANALYZING', 'DONE', 'FAILED'], default: 'QUEUED', index: true },
     knowledge: { type: Schema.Types.Mixed },
     reusedFromAssetId: { type: Schema.Types.ObjectId, ref: 'CreativeLabAsset' },

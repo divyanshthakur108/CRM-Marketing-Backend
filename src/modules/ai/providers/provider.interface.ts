@@ -100,6 +100,12 @@ export interface GenerateJsonOptions {
   images?: Array<{ data: Buffer; mimeType?: string }>;
   /** Human-readable feature name used in error messages */
   feature?: string;
+  /** Photos only: other AI services may answer when Gemini cannot (needs AI_FALLBACK_ENABLED) */
+  fallback?: boolean;
+  /** False when the answer does not have the expected shape */
+  validate?: (data: unknown) => boolean;
+  /** Told which service and model produced the answer */
+  onProvider?: (used: { provider: string; model: string }) => void;
 }
 
 export interface IAIProvider {

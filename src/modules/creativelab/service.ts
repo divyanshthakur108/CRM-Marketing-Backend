@@ -14,6 +14,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { parseSceneCuts } from '../videolab/analyze.js';
 import { assertGeminiAllowance, recordGeminiUsage } from '../videolab/cacheModel.js';
+import { checkPhoto, findSimilar } from './quality.js';
 import { renderMapCard } from './mapCardRender.js';
 import { tenantFolder, tenantFolderFromKey } from './tenantGuard.js';
 import { measureTilt, runCleanup } from './cleanup.js';
@@ -63,6 +64,15 @@ let cleanupChain: Promise<void> = Promise.resolve();
 const pendingCleanups = new Set<string>();
 const CLEANUP_HEARTBEAT_MS = 60 * 1000;
 let heartbeat: NodeJS.Timeout | undefined;
+
+/** Only with the fallbacks switched on, only for passing faults, and at most three times */
+const RETRY_AFTER_MINUTES = [2, 10, 60];
+const PASSING = new Set(['AI_ALL_BUSY', 'AI_BUSY', 'AI_RATE_LIMITED', 'AI_DAILY_LIMIT', 'AI_TIMEOUT', 'AI_SERVER_ERROR', 'AI_NETWORK']);
+function nextRetry(err: unknown, done: number) {
+  const code = err instanceof AppError ? err.code : '';
+  if (!env.AI_FALLBACK_ENABLED || !PASSING.has(code) || done >= RETRY_AFTER_MINUTES.length) return null;
+  return { retryAt: new Date(Date.now() + RETRY_AFTER_MINUTES[done] * 60 * 1000), retryCount: done + 1 };
+}
 
 export class CreativeLabService {
   // ── Projects ──────────────────────────────────────────────────────────────
@@ -195,6 +205,7 @@ export class CreativeLabService {
         doc.height = portrait ? meta.width : meta.height;
         const thumb = await image.resize(320, 320, { fit: 'inside' }).jpeg({ quality: 70 }).toBuffer();
         doc.previewThumb = `data:image/jpeg;base64,${thumb.toString('base64')}`;
+        doc.localCheck = await this.localCheck(project._id as Types.ObjectId, file.buffer);
       } else {
         const localPath = defaultStorage.getAbsolutePath(key);
         const probe = await probeMedia(localPath);
@@ -235,6 +246,8 @@ export class CreativeLabService {
     if (doc.status === 'QUEUED' || doc.status === 'ANALYZING') throw AppError.conflict('This file is already being analyzed');
     doc.status = 'QUEUED';
     doc.error = undefined;
+    doc.retryAt = undefined;
+    doc.retryCount = undefined;
     doc.reusedFromAssetId = undefined;
     doc.steps = [];
     await doc.save();
@@ -886,6 +899,36 @@ export class CreativeLabService {
   }
 
   /** A finished knowledge card for the identical file in the same project (cards mention the project's facts) */
+  /** Blur, exposure, size and look-alikes, within this property only. Never stops an upload. */
+  private async localCheck(projectId: Types.ObjectId, buffer: Buffer) {
+    try {
+      const check = await checkPhoto(buffer);
+      const others = await CreativeLabAsset.find({ projectId, 'localCheck.dhash': { $exists: true } }, { filename: 1, localCheck: 1 }).lean();
+      const similarTo = findSimilar(check.dhash, others.map((o) => ({ name: o.filename, dhash: o.localCheck!.dhash })));
+      return similarTo ? { ...check, similarTo } : check;
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'Creative Lab: local photo check failed');
+      return undefined;
+    }
+  }
+
+  /** Puts files whose retry time has come back in the queue. Files of archived properties wait. */
+  public async runDueRetries(now = new Date()): Promise<number> {
+    const archived = await CreativeLabProject.find({ status: 'ARCHIVED' }).distinct('_id');
+    let count = 0;
+    for (;;) {
+      // Claimed one at a time, so the same file cannot be queued twice
+      const doc = await CreativeLabAsset.findOneAndUpdate(
+        { status: 'FAILED', retryAt: { $lte: now }, projectId: { $nin: archived } },
+        { $set: { status: 'QUEUED', steps: [] }, $unset: { retryAt: 1, error: 1 } },
+        { new: true }
+      );
+      if (!doc) return count;
+      this.enqueue(doc._id.toString());
+      count++;
+    }
+  }
+
   private findTwin(projectId: Types.ObjectId, sha256: string, excludeId?: Types.ObjectId) {
     return CreativeLabAsset.findOne({
       projectId,
@@ -951,22 +994,24 @@ export class CreativeLabService {
           $set: {
             status: 'DONE',
             knowledge,
-            aiModel: env.GEMINI_TEXT_MODEL,
+            aiModel: doc.aiModel || env.GEMINI_TEXT_MODEL,
             steps,
             analysisMs: Date.now() - started,
             finishedAt: new Date(),
           },
-          $unset: { error: 1 },
+          $unset: { error: 1, retryAt: 1, retryCount: 1 },
         }
       );
     } catch (err) {
       logger.warn({ err, assetId }, 'Creative Lab: analysis failed');
+      const retry = nextRetry(err, doc.retryCount || 0);
       await CreativeLabAsset.updateOne(
         { _id: assetId },
         {
           $set: {
             status: 'FAILED',
-            error: err instanceof Error ? err.message.slice(0, 1500) : String(err),
+            error: (err instanceof Error ? err.message.slice(0, 1500) : String(err)) + (retry ? ' It will be tried again automatically.' : ''),
+            ...(retry ? { retryAt: retry.retryAt, retryCount: retry.retryCount } : {}),
             steps,
             analysisMs: Date.now() - started,
             finishedAt: new Date(),
@@ -990,10 +1035,15 @@ export class CreativeLabService {
         .jpeg({ quality: 85 })
         .toBuffer()
     );
-    const raw = await timed(`Gemini studies the photo (${env.GEMINI_TEXT_MODEL})`, () =>
+    const raw = await timed('The AI studies the photo', () =>
       getAIProvider().generateJson(buildImagePrompt(brief, infoText), {
         images: [{ data: image, mimeType: 'image/jpeg' }],
         feature: 'Creative Lab photo knowledge',
+        fallback: true,
+        validate: (d) => Boolean((d as { title?: unknown })?.title && (d as { description?: unknown }).description),
+        onProvider: (p) => {
+          doc.aiModel = p.provider === 'gemini' ? p.model : `${p.provider}: ${p.model}`;
+        },
       })
     );
     return cleanImageKnowledge(raw);

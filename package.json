@@ -29,6 +29,7 @@
   "license": "ISC",
   "dependencies": {
     "@google/genai": "^2.31.0",
+    "@techstark/opencv-js": "^5.0.0-release.1",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
