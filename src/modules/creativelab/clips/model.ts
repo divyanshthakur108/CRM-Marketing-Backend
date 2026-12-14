@@ -116,7 +116,7 @@ export const CreativeLabSource = labDb.model<ICreativeLabSource>('CreativeLabSou
 
 // ── jobs ────────────────────────────────────────────────────────────────────────
 
-export type JobType = 'ingest' | 'analyse';
+export type JobType = 'ingest' | 'analyse' | 'extract';
 export type JobStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
 
 export interface IJobStep {
@@ -135,6 +135,8 @@ export interface ICreativeLabJob extends Document {
   sourceId: Types.ObjectId;
   createdBy: Types.ObjectId;
   type: JobType;
+  /** For 'extract': which clips to cut (empty = every waiting clip of the source) */
+  clipIds?: Types.ObjectId[];
   status: JobStatus;
   progress: number;
   stage?: string;
@@ -158,7 +160,8 @@ const jobSchema = new Schema<ICreativeLabJob>(
     projectId: { type: Schema.Types.ObjectId, ref: 'CreativeLabProject', required: true, index: true },
     sourceId: { type: Schema.Types.ObjectId, ref: 'CreativeLabSource', required: true, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    type: { type: String, enum: ['ingest', 'analyse'], required: true },
+    type: { type: String, enum: ['ingest', 'analyse', 'extract'], required: true },
+    clipIds: { type: [Schema.Types.ObjectId], default: undefined },
     status: { type: String, enum: ['QUEUED', 'RUNNING', 'DONE', 'FAILED'], default: 'QUEUED', index: true },
     progress: { type: Number, default: 0 },
     stage: String,
@@ -172,3 +175,72 @@ const jobSchema = new Schema<ICreativeLabJob>(
 );
 
 export const CreativeLabJob = labDb.model<ICreativeLabJob>('CreativeLabJob', jobSchema);
+
+// ── clips ───────────────────────────────────────────────────────────────────────
+
+export type ClipStatus = 'QUEUED' | 'PROCESSING' | 'READY' | 'FAILED';
+
+export interface ICreativeLabClip extends Document {
+  organizationId?: Types.ObjectId;
+  projectId: Types.ObjectId;
+  sourceId: Types.ObjectId;
+  createdBy: Types.ObjectId;
+  name: string;
+  /** seconds in the original video */
+  start: number;
+  end: number;
+  duration: number;
+  description: string;
+  category: ClipCategory;
+  tags: string[];
+  quality: number;
+  usefulness: number;
+  /** the cut file (a copy; the original is never touched) */
+  key?: string;
+  url?: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  orientation?: 'portrait' | 'landscape' | 'square';
+  hasAudio?: boolean;
+  thumbnail?: string;
+  status: ClipStatus;
+  error?: string;
+  /** hidden from the library, nothing deleted */
+  archived: boolean;
+  archivedAt?: Date;
+  /** true when the user changed the times by hand */
+  trimmed?: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const clipSchema = new Schema<ICreativeLabClip>(
+  {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', index: true },
+    projectId: { type: Schema.Types.ObjectId, ref: 'CreativeLabProject', required: true, index: true },
+    sourceId: { type: Schema.Types.ObjectId, ref: 'CreativeLabSource', required: true, index: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    start: { type: Number, required: true },
+    end: { type: Number, required: true },
+    duration: { type: Number, required: true },
+    description: { type: String, default: '' },
+    category: { type: String, enum: CLIP_CATEGORIES, default: 'other', index: true },
+    tags: { type: [String], default: [], index: true },
+    quality: { type: Number, default: 0.5 },
+    usefulness: { type: Number, default: 0.5 },
+    key: String, url: String, sizeBytes: Number, width: Number, height: Number, fps: Number,
+    orientation: { type: String, enum: ['portrait', 'landscape', 'square'] },
+    hasAudio: Boolean, thumbnail: String,
+    status: { type: String, enum: ['QUEUED', 'PROCESSING', 'READY', 'FAILED'], default: 'QUEUED', index: true },
+    error: String,
+    archived: { type: Boolean, default: false, index: true },
+    archivedAt: Date,
+    trimmed: Boolean,
+  },
+  { timestamps: true }
+);
+
+export const CreativeLabClip = labDb.model<ICreativeLabClip>('CreativeLabClip', clipSchema);

@@ -27,8 +27,9 @@ export const registerJobHandler = (type: JobType, fn: JobHandler, opts: { paid?:
 
 let pumping: Promise<void> | null = null;
 
-export async function enqueueJob(input: { type: JobType; sourceId: Types.ObjectId | string; projectId: Types.ObjectId | string; organizationId?: Types.ObjectId | string | null; createdBy: Types.ObjectId | string }) {
+export async function enqueueJob(input: { type: JobType; sourceId: Types.ObjectId | string; projectId: Types.ObjectId | string; organizationId?: Types.ObjectId | string | null; createdBy: Types.ObjectId | string; clipIds?: Array<Types.ObjectId | string> }) {
   const job = await CreativeLabJob.create({
+    clipIds: input.clipIds,
     type: input.type,
     sourceId: input.sourceId,
     projectId: input.projectId,
