@@ -19,6 +19,9 @@ export class MockAIProvider implements IAIProvider {
   /** Tests set these to see what was asked, or to make the AI answer something specific */
   public static lastClipPrompt = '';
   public static clipAnswer: unknown = null;
+  public static lastStoryboardPrompt = '';
+  public static storyboardAnswer: unknown = null;
+  public static storyboardCalls = 0;
 
   public isConfigured(): boolean {
     return true;
@@ -58,6 +61,14 @@ export class MockAIProvider implements IAIProvider {
           legalAndHashtags: `#${project.replace(/\s+/g, '')}`,
         })),
       } as T;
+    }
+    if (feature === 'Creative Lab clip storyboard') {
+      MockAIProvider.lastStoryboardPrompt = prompt;
+      MockAIProvider.storyboardCalls++;
+      if (MockAIProvider.storyboardAnswer instanceof Error) throw MockAIProvider.storyboardAnswer;
+      if (MockAIProvider.storyboardAnswer) return MockAIProvider.storyboardAnswer as T;
+      const ids = [...prompt.matchAll(/^([0-9a-f]{24}) \|/gm)].map((m) => m[1]);
+      return { order: ids.reverse().map((id) => ({ id, seconds: 3 })) } as T;
     }
     if (feature === 'Creative Lab clip library analysis') {
       MockAIProvider.lastClipPrompt = prompt;

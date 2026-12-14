@@ -7,6 +7,7 @@ import { initAllIndexes } from './models/initIndexes.js';
 import { rollingScheduler } from './scheduler/rollingScheduler.js';
 import { startWorkerLoop, stopWorker } from './worker.js';
 import { resumeJobs } from './modules/creativelab/clips/jobs.js';
+import { markStaleRenders } from './modules/creativelab/clips/timeline.js';
 import './modules/creativelab/clips/service.js';
 import mongoose from 'mongoose';
 
@@ -22,6 +23,7 @@ async function bootstrap() {
       rollingScheduler.startDailyScheduler();
       startWorkerLoop().catch((err) => logger.error({ err }, 'Worker loop error'));
       // clip library jobs that were running when the server stopped continue (or fail after 3 tries)
+      markStaleRenders().then((n) => n && logger.info(`Marked ${n} unfinished timeline render(s) as failed (free to run again)`)).catch((err) => logger.error({ err }, 'Could not check timeline renders'));
       resumeJobs().then((n) => n && logger.info(`Resumed ${n} clip library job(s)`)).catch((err) => logger.error({ err }, 'Could not resume clip library jobs'));
     }
   } else {

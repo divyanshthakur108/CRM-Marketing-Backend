@@ -177,6 +177,15 @@ const KNOWN_PRICES: Record<string, { input: number; output: number }> = { 'gemin
 
 const VIDEO_TOKENS_PER_SECOND = 263; // Google's published rate for video frames at default resolution
 
+/** Dollars for a request of this size on the current model; null when the model's price is not known */
+export function priceOf(inputTokens: number, outputTokensMax: number) {
+  const p = KNOWN_PRICES[env.GEMINI_TEXT_MODEL];
+  if (!p) return null;
+  const inputUsd = (inputTokens * p.input) / 1e6;
+  const outputMaxUsd = (outputTokensMax * p.output) / 1e6;
+  return { inputUsd: Math.round(inputUsd * 1e5) / 1e5, outputMaxUsd: Math.round(outputMaxUsd * 1e5) / 1e5, totalMaxUsd: Math.round((inputUsd + outputMaxUsd) * 1e5) / 1e5, perMillionInput: p.input, perMillionOutput: p.output, source: 'Google Gemini API pricing page, standard paid tier' };
+}
+
 export function estimateAnalysis(durationSeconds: number): AnalysisEstimate {
   const secondsSent = Math.min(durationSeconds, 600);
   const videoTokens = Math.round(secondsSent * VIDEO_TOKENS_PER_SECOND);

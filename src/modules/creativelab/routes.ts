@@ -13,6 +13,7 @@ import { IDEA_TAGS } from './knowledge.js';
 import { checkSetup } from './cleanup.js';
 import studioRouter from './studio/routes.js';
 import clipsRouter from './clips/routes.js';
+import timelineRouter from './clips/timelineRoutes.js';
 import './clips/service.js';
 import { archiveProject, lastProperty, parseView, rememberProperty, restoreProject, updateDetails, withView } from './properties.js';
 import { guardAssetParam, guardProjectParam, guardResultParam, labTenantAccess, platformAdminOnly, projectListFilter } from './tenantGuard.js';
@@ -370,5 +371,6 @@ router.delete(
 // Video Studio: voice and reel builder (see docs/CREATIVE_LAB_STUDIO_INTEGRATION.md)
 router.use(studioRouter);
 router.use(clipsRouter);
+router.use(timelineRouter);
 
 export default router;
