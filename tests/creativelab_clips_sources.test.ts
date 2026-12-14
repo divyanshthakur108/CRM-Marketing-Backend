@@ -75,10 +75,14 @@ describe('clip library: unit rules (no server)', () => {
     expect(weakStretches(secs)).toEqual([{ start: 1, end: 4, reason: 'blurry' }]);
   });
 
-  it('estimates exactly one request and shows the tokens', () => {
+  it('estimates exactly one request and shows the tokens and the money', () => {
     const e = estimateAnalysis(120);
     expect(e.requests).toBe(1);
     expect(e.videoTokens).toBe(120 * 263);
+    // $0.30 per million input tokens and $2.50 per million output tokens
+    expect(e.price!.inputUsd).toBeCloseTo(((120 * 263 + 900) * 0.3) / 1e6, 4);
+    expect(e.price!.outputMaxUsd).toBeCloseTo(0.0075, 4);
+    expect(e.price!.totalMaxUsd).toBeCloseTo(e.price!.inputUsd + e.price!.outputMaxUsd, 3);
     expect(estimateAnalysis(1800).secondsSent).toBe(600);
   });
 });
@@ -349,17 +353,46 @@ describe('clip library: original videos', () => {
     });
   });
 
-  describe('background jobs survive a restart', () => {
-    it('puts a job that was running back in the queue and finishes it; gives up after 3 tries', async () => {
+  describe('background jobs and restarts', () => {
+    it('a free job (reading the upload) goes back in the queue after a restart', async () => {
+      const src = await CreativeLabSource.create({ projectId: propA, createdBy: new mongoose.Types.ObjectId(), filename: 'x.mp4', mimeType: 'video/mp4', declaredSizeBytes: 1, chunkSize: 1, status: 'PROCESSING' });
+      const job = await CreativeLabJob.create({ projectId: propA, sourceId: src._id, createdBy: src.createdBy, type: 'ingest', status: 'RUNNING', attempts: 1 });
+      expect(await resumeJobs()).toBe(1);
+      for (let i = 0; i < 100 && (await CreativeLabJob.findById(job._id))!.status === 'QUEUED'; i++) await new Promise((r) => setTimeout(r, 50));
+      expect((await CreativeLabJob.findById(job._id))!.attempts).toBe(2); // it was picked up again (and fails: there are no parts, which is fine here)
+    });
+
+    it('a paid analysis is NEVER re-run by a restart: it waits for a new approval, and Gemini is not called', async () => {
       const id = await ready('A', propA);
       const src = (await CreativeLabSource.findById(id))!;
       await CreativeLabSource.updateOne({ _id: id }, { $set: { status: 'ANALYZING' } });
       const stuck = await CreativeLabJob.create({ projectId: src.projectId, sourceId: id, createdBy: src.createdBy, type: 'analyse', status: 'RUNNING', attempts: 1 });
-      const tired = await CreativeLabJob.create({ projectId: src.projectId, sourceId: id, createdBy: src.createdBy, type: 'analyse', status: 'RUNNING', attempts: 3 });
-      expect(await resumeJobs()).toBe(1);
-      for (let i = 0; i < 300 && (await CreativeLabJob.findById(stuck._id))!.status !== 'DONE'; i++) await new Promise((r) => setTimeout(r, 100));
-      expect((await CreativeLabJob.findById(stuck._id))!.status).toBe('DONE');
-      expect((await CreativeLabJob.findById(tired._id))!.status).toBe('FAILED');
+      MockAIProvider.lastClipPrompt = '';
+      await resumeJobs();
+      await new Promise((r) => setTimeout(r, 600));
+      const job = (await CreativeLabJob.findById(stuck._id))!;
+      expect(job.status).toBe('FAILED');
+      expect(job.error).toMatch(/Approve it to run it again/);
+      expect(MockAIProvider.lastClipPrompt).toBe(''); // no request went to the AI
+      const after = (await CreativeLabSource.findById(id))!;
+      expect(after.status).toBe('READY');
+      expect(after.error).toMatch(/restarted/);
+      // approving again works
+      const again = await request(app).post(`${base}/projects/${propA}/sources/${id}/analyse`).set(auth('A')).send({ approve: true });
+      expect(again.status).toBe(202);
+      await waitFor(id, ['ANALYZED']);
+      expect(MockAIProvider.lastClipPrompt).not.toBe('');
+    }, 120_000);
+
+    it('an analysis job that somehow runs a second time refuses to call the AI', async () => {
+      const id = await ready('A', propA);
+      const src = (await CreativeLabSource.findById(id))!;
+      MockAIProvider.lastClipPrompt = '';
+      await CreativeLabJob.create({ projectId: src.projectId, sourceId: id, createdBy: src.createdBy, type: 'analyse', status: 'QUEUED', attempts: 1 }); // the worker makes this attempt 2
+      await resumeJobs();
+      for (let i = 0; i < 100 && (await CreativeLabJob.findOne({ sourceId: id, type: 'analyse' }))!.status !== 'FAILED'; i++) await new Promise((r) => setTimeout(r, 50));
+      expect((await CreativeLabJob.findOne({ sourceId: id, type: 'analyse' }))!.status).toBe('FAILED');
+      expect(MockAIProvider.lastClipPrompt).toBe('');
     }, 120_000);
   });
 });

@@ -14,7 +14,7 @@ import { getTodayGeminiUsage } from '../../videolab/cacheModel.js';
 import { tenantFolder } from '../tenantGuard.js';
 import { CreativeLabJob, CreativeLabSource, type ICreativeLabJob, type ICreativeLabSource } from './model.js';
 import { buildMomentsPrompt, estimateAnalysis, validateMoments } from './analysis.js';
-import { enqueueJob, registerFailHook, registerJobHandler, type JobContext } from './jobs.js';
+import { INTERRUPTED_MESSAGE, enqueueJob, registerFailHook, registerJobHandler, type JobContext } from './jobs.js';
 import { MAX_ANALYZE_SECONDS, frameAt, runPrepass, scratchDir } from './prepass.js';
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -185,6 +185,8 @@ async function makeProxy(original: string, seconds: number, dir: string): Promis
 }
 
 async function analyse({ job, step, progress }: JobContext) {
+  // belt and braces: only the first run of an approved job may call Gemini; a second run needs a new approval
+  if (job.attempts > 1) throw new Error(INTERRUPTED_MESSAGE);
   const source = await CreativeLabSource.findById(job.sourceId);
   if (!source || !source.key || !source.durationSeconds || !source.prepass) throw new Error('The video is not ready for analysis.');
   const original = await defaultStorage.ensureLocal(source.key);
@@ -235,7 +237,7 @@ async function onFail(job: ICreativeLabJob, message: string) {
 }
 
 registerJobHandler('ingest', ingest);
-registerJobHandler('analyse', analyse);
+registerJobHandler('analyse', analyse, { paid: true });
 registerFailHook('ingest', onFail);
 registerFailHook('analyse', onFail);
 

@@ -167,8 +167,13 @@ export interface AnalysisEstimate {
   promptTokens: number;
   outputTokensMax: number;
   totalTokens: number;
+  /** Dollars: input is exact for the tokens above, output is the most it can be. null when the price of this model is not known */
+  price: { inputUsd: number; outputMaxUsd: number; totalMaxUsd: number; perMillionInput: number; perMillionOutput: number; source: string } | null;
   note: string;
 }
+
+/** Gemini API standard paid tier, USD per million tokens (Google's pricing page, read 2026-12-14). Video costs the same as text. */
+const KNOWN_PRICES: Record<string, { input: number; output: number }> = { 'gemini-3.5-flash-lite': { input: 0.3, output: 2.5 } };
 
 const VIDEO_TOKENS_PER_SECOND = 263; // Google's published rate for video frames at default resolution
 
@@ -177,6 +182,9 @@ export function estimateAnalysis(durationSeconds: number): AnalysisEstimate {
   const videoTokens = Math.round(secondsSent * VIDEO_TOKENS_PER_SECOND);
   const promptTokens = 900;
   const outputTokensMax = 3000;
+  const p = KNOWN_PRICES[env.GEMINI_TEXT_MODEL];
+  const inputUsd = p ? ((videoTokens + promptTokens) * p.input) / 1e6 : 0;
+  const outputMaxUsd = p ? (outputTokensMax * p.output) / 1e6 : 0;
   return {
     requests: 1,
     model: env.GEMINI_TEXT_MODEL,
@@ -185,6 +193,9 @@ export function estimateAnalysis(durationSeconds: number): AnalysisEstimate {
     promptTokens,
     outputTokensMax,
     totalTokens: videoTokens + promptTokens + outputTokensMax,
+    price: p
+      ? { inputUsd: Math.round(inputUsd * 1e4) / 1e4, outputMaxUsd: Math.round(outputMaxUsd * 1e4) / 1e4, totalMaxUsd: Math.round((inputUsd + outputMaxUsd) * 1e4) / 1e4, perMillionInput: p.input, perMillionOutput: p.output, source: 'Google Gemini API pricing page, standard paid tier' }
+      : null,
     note:
       durationSeconds > 600
         ? 'Only the first 10 minutes are analysed. A small low-resolution copy without sound is sent, never the original.'

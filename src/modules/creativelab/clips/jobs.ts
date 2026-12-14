@@ -18,7 +18,12 @@ export interface JobContext {
 export type JobHandler = (ctx: JobContext) => Promise<void>;
 
 const handlers = new Map<JobType, JobHandler>();
-export const registerJobHandler = (type: JobType, fn: JobHandler) => handlers.set(type, fn);
+/** Job types that make a PAID AI call. After a restart these are never run again on their own: the user must approve again */
+const paidTypes = new Set<JobType>();
+export const registerJobHandler = (type: JobType, fn: JobHandler, opts: { paid?: boolean } = {}) => {
+  handlers.set(type, fn);
+  if (opts.paid) paidTypes.add(type);
+};
 
 let pumping: Promise<void> | null = null;
 
@@ -90,15 +95,21 @@ const failHooks = new Map<JobType, FailHook>();
 /** What to do to the record a job was working on when the job fails (e.g. mark the source video FAILED) */
 export const registerFailHook = (type: JobType, fn: FailHook) => failHooks.set(type, fn);
 
+export const INTERRUPTED_MESSAGE = 'The server restarted while this was running. Nothing was sent again. Approve it to run it again (1 AI request).';
+
 /**
- * After a restart: running jobs were cut off, so they go back to the queue (or fail after MAX_ATTEMPTS).
- * Returns how many were put back.
+ * After a restart: running FREE jobs were cut off, so they go back to the queue (or fail after MAX_ATTEMPTS).
+ * A job that makes a paid AI call is NOT re-run: it stops as FAILED and the user is asked to approve it again.
+ * Returns how many were put back in the queue.
  */
 export async function resumeJobs(): Promise<number> {
   const stuck = await CreativeLabJob.find({ status: 'RUNNING' });
   let back = 0;
   for (const job of stuck) {
-    if (job.attempts >= MAX_ATTEMPTS) {
+    if (paidTypes.has(job.type)) {
+      await CreativeLabJob.updateOne({ _id: job._id }, { $set: { status: 'FAILED', error: INTERRUPTED_MESSAGE, stage: 'Waiting for approval', finishedAt: new Date() }, $push: { steps: { at: new Date(), name: 'Stopped by a server restart', error: INTERRUPTED_MESSAGE } } });
+      await failHooks.get(job.type)?.(job, INTERRUPTED_MESSAGE);
+    } else if (job.attempts >= MAX_ATTEMPTS) {
       await CreativeLabJob.updateOne({ _id: job._id }, { $set: { status: 'FAILED', error: 'The server restarted too many times while this was running.', finishedAt: new Date() } });
       await failHooks.get(job.type)?.(job, 'The server restarted too many times while this was running.');
     } else {
