@@ -71,6 +71,15 @@ export function toAiError(err: unknown, feature = 'AI generation'): AppError {
       { providerMessage: msg }
     );
   }
+  if (/fetch failed|econnreset|econnrefused|enotfound|etimedout|eai_again|socket hang up/.test(lower)) {
+    return new AppError(503, 'AI_NETWORK', `${feature} failed: this computer could not reach Gemini. Check the internet connection and try again.`, { providerMessage: msg });
+  }
+  if (lower.includes('not valid json') || lower.includes('empty or non-json') || lower.includes('unexpected token') || lower.includes('unterminated')) {
+    return new AppError(502, 'AI_BAD_ANSWER', `${feature} failed: Gemini's answer could not be read. Please try once more.`, { providerMessage: msg });
+  }
+  if (lower.includes('"code":500') || lower.includes('"status":"internal"')) {
+    return new AppError(502, 'AI_SERVER_ERROR', `${feature} failed: there was a problem on Google's side. Wait a few minutes and try again.`, { providerMessage: msg });
+  }
   if (lower.includes('"code":503') || lower.includes('unavailable') || lower.includes('overloaded') || lower.includes('high demand')) {
     return new AppError(503, 'AI_BUSY', `${feature} failed: Gemini is overloaded right now. Please try again in a minute.`, {
       providerMessage: msg,
@@ -81,5 +90,6 @@ export function toAiError(err: unknown, feature = 'AI generation'): AppError {
       providerMessage: msg,
     });
   }
-  return new AppError(502, 'AI_FAILED', `${feature} failed: Gemini returned an error.`, { providerMessage: msg });
+  const reason = (msg.match(/"message"\s*:\s*"([^"]+)"/)?.[1] || msg).slice(0, 200);
+  return new AppError(502, 'AI_FAILED', `${feature} failed. Gemini said: ${reason}`, { providerMessage: msg });
 }

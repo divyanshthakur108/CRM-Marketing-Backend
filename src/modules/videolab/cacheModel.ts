@@ -1,4 +1,5 @@
 import mongoose, { Schema, model, Document } from 'mongoose';
+import { AppError } from '../../utils/AppError.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 
@@ -87,6 +88,17 @@ export async function recordGeminiUsage(modelName: string): Promise<number> {
     logger.warn({ err }, 'Failed to record Gemini usage');
     return 0;
   }
+}
+
+/** Stops before a request is sent once the app's own daily limit (GEMINI_DAILY_LIMIT) is reached */
+export async function assertGeminiAllowance(): Promise<void> {
+  const { totalCount, limit } = await getTodayGeminiUsage();
+  if (totalCount < limit) return;
+  throw new AppError(
+    429,
+    'AI_DAILY_LIMIT',
+    `Today's limit of ${limit} AI requests set for this app is used up (${totalCount} sent). Nothing was sent to Gemini. Try again tomorrow, or ask your administrator to raise GEMINI_DAILY_LIMIT.`
+  );
 }
 
 export async function getTodayGeminiUsage(): Promise<{

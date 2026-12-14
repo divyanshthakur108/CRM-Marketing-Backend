@@ -16,7 +16,7 @@ import { env, maskSecret } from '../../../config/env.js';
 import { logger } from '../../../config/logger.js';
 import { defaultStorage } from '../../../storage/localStorage.adapter.js';
 import { AppError } from '../../../utils/AppError.js';
-import { recordGeminiUsage } from '../../videolab/cacheModel.js';
+import { assertGeminiAllowance, recordGeminiUsage } from '../../videolab/cacheModel.js';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -47,6 +47,33 @@ export class GeminiAIProvider implements IAIProvider {
     );
   }
 
+  /** Wait before the one retry of a busy service (changed by tests) */
+  private retryDelayMs = 4000;
+  /** Models Google has refused for the day: nothing is sent to them until this time */
+  private blockedUntil = new Map<string, number>();
+
+  /**
+   * One billable request: checks the daily limit and counts every attempt that reaches Google,
+   * retries included.
+   */
+  private async send<T>(model: string, call: () => Promise<T>): Promise<T> {
+    if ((this.blockedUntil.get(model) || 0) > Date.now()) {
+      throw new AppError(429, 'AI_DAILY_LIMIT', 'Google says this key has used up its daily limit, so nothing more was sent. Try again later or tomorrow.');
+    }
+    try {
+      return await this.retryWithBackoff(async () => {
+        await assertGeminiAllowance();
+        await recordGeminiUsage(model).catch(() => undefined);
+        return call();
+      });
+    } catch (err) {
+      if (!(err instanceof AppError) && toAiError(this.sanitizeError(err)).code === 'AI_DAILY_LIMIT') {
+        this.blockedUntil.set(model, Date.now() + 30 * 60 * 1000);
+      }
+      throw err;
+    }
+  }
+
   /**
    * Runs a JSON-returning prompt (optionally with photos for vision) and parses the result.
    */
@@ -60,9 +87,8 @@ export class GeminiAIProvider implements IAIProvider {
     parts.push({ text: prompt });
 
     try {
-      await recordGeminiUsage(env.GEMINI_TEXT_MODEL).catch(() => undefined);
       const ai = this.getClient();
-      const response = await this.retryWithBackoff(() =>
+      const response = await this.send(env.GEMINI_TEXT_MODEL, () =>
         ai.models.generateContent({
           model: env.GEMINI_TEXT_MODEL,
           contents: [{ role: 'user', parts }],
@@ -76,6 +102,8 @@ export class GeminiAIProvider implements IAIProvider {
       }
       return parsed as T;
     } catch (err) {
+      if (err instanceof AppError) throw err;
+      logger.warn({ feature, providerMessage: this.sanitizeError(err) }, 'Gemini request failed');
       throw toAiError(this.sanitizeError(err), feature);
     }
   }
@@ -166,9 +194,8 @@ Output strict JSON with keys:
 "hashtags": ["array", "of", "6", "tags"]`;
 
     try {
-      await recordGeminiUsage(env.GEMINI_TEXT_MODEL).catch(() => undefined);
       const ai = this.getClient();
-      const response = await this.retryWithBackoff(() =>
+      const response = await this.send(env.GEMINI_TEXT_MODEL, () =>
         ai.models.generateContent({
           model: env.GEMINI_TEXT_MODEL,
           contents: prompt,
@@ -189,6 +216,7 @@ Output strict JSON with keys:
         model: env.GEMINI_TEXT_MODEL,
       };
     } catch (err) {
+      if (err instanceof AppError) throw err;
       throw toAiError(this.sanitizeError(err), 'AI caption generation');
     }
   }
@@ -298,6 +326,7 @@ Output strict JSON with keys:
         };
       }
     } catch (err: unknown) {
+      if (err instanceof AppError) throw err;
       throw toAiError(this.sanitizeError(err), 'AI image generation');
     }
   }
@@ -520,12 +549,13 @@ Output strict JSON with keys:
   /**
    * Retries operation with exponential backoff on HTTP 429 rate limits or 503 busy/overloaded
    */
-  private async retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 4): Promise<T> {
-    let delay = 2000;
+  private async retryWithBackoff<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+    let delay = this.retryDelayMs;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
         return await fn();
       } catch (err: any) {
+        if (err instanceof AppError) throw err;
         const errMsg = this.sanitizeError(err);
         const lowerErr = errMsg.toLowerCase();
 
@@ -546,7 +576,10 @@ Output strict JSON with keys:
         // Gemini is temporarily overloaded ("high demand", 503 UNAVAILABLE)
         const isBusy = /"code":\s*503|UNAVAILABLE|overloaded|high demand/i.test(errMsg);
 
-        if ((isRateLimit || isBusy) && attempt < maxRetries) {
+        // A per-minute limit cannot clear in a few seconds: retrying only spends more requests
+        const waitTooLong = isRateLimit && /per\s?_?minute|retry in|retrydelay/i.test(errMsg);
+
+        if ((isRateLimit || isBusy) && !waitTooLong && attempt < maxRetries) {
           logger.warn(
             { attempt, delay, reason: isBusy ? 'busy' : 'rate-limit', error: errMsg },
             'Gemini API busy or rate limited. Backing off before retry...'

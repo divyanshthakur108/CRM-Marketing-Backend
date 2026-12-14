@@ -319,3 +319,10 @@ All free (ffmpeg and sharp on this server). No new AI call: the only paid call i
 - **Tests:** framing and caption maths, smart-focus on clips with detail left or right, closing card only with given details, 16:9 render with portrait and wide clips, caption drawn in the right place and off when switched off, music render with sound, plus the earlier timeline tests.
 
 **Not done:** voice-over for the composer, face/object-aware crop, per-clip speed or colour, drag-and-drop timeline, near-duplicate removal across different original videos.
+
+## Gemini limits, retries and error messages (2026-12-14)
+
+- `GEMINI_DAILY_LIMIT` (default 20) is now a hard stop: at the limit nothing is sent and the user is told why. Before, it only wrote a warning.
+- Every attempt that reaches Google is counted, retries included.
+- A busy service (503) is tried once more. A per-minute rate limit is not retried. After Google reports its daily quota is used up, that model gets no requests for 30 minutes (kept in memory; a restart clears it).
+- Errors now say what happened: busy, rate limit, daily limit, no network, unreadable answer, a problem on Google's side, or Google's own reason.

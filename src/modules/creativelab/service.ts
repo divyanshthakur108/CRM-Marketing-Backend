@@ -13,7 +13,7 @@ import { AppError } from '../../utils/AppError.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { parseSceneCuts } from '../videolab/analyze.js';
-import { recordGeminiUsage } from '../videolab/cacheModel.js';
+import { assertGeminiAllowance, recordGeminiUsage } from '../videolab/cacheModel.js';
 import { renderMapCard } from './mapCardRender.js';
 import { tenantFolder, tenantFolderFromKey } from './tenantGuard.js';
 import { measureTilt, runCleanup } from './cleanup.js';
@@ -652,6 +652,7 @@ export class CreativeLabService {
     parts.push({ text: prompt });
 
     let image: { data: string; mimeType?: string } | undefined;
+    await assertGeminiAllowance();
     try {
       await recordGeminiUsage(env.GEMINI_IMAGE_MODEL).catch(() => undefined);
       const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });

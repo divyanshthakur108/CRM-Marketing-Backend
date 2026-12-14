@@ -3,7 +3,7 @@ import { GoogleGenAI } from '@google/genai';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { getAIProvider } from '../ai/providers/index.js';
-import { recordGeminiUsage } from '../videolab/cacheModel.js';
+import { assertGeminiAllowance, recordGeminiUsage } from '../videolab/cacheModel.js';
 import { CreativeLabAiSpend } from './model.js';
 
 /**
@@ -45,6 +45,7 @@ export function buildAiCleanPrompt(clutter: Array<{ what: string; where: string 
 const geminiEdit: PhotoEdit = async ({ image, mimeType, prompt }) => {
   if (env.NODE_ENV === 'test') throw new Error('The paid image API is not available in tests');
   if (!env.GEMINI_API_KEY) throw new Error('Gemini is not configured on the server (GEMINI_API_KEY)');
+  await assertGeminiAllowance();
   await recordGeminiUsage(env.GEMINI_IMAGE_MODEL).catch(() => undefined);
   const res = await new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }).models.generateContent({
     model: env.GEMINI_IMAGE_MODEL,
