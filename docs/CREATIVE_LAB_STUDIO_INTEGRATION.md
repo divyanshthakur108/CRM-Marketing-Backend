@@ -152,3 +152,36 @@ No paid service is used. Everything below runs on the computer with ffmpeg, arit
 Limits: caption words are timed inside each spoken line by word length, not by true speech alignment (there is no
 free Punjabi aligner here), and the captions are in the script language the user typed. Source clips are low
 resolution, which limits sharpness. A clip with no good seconds is still used if nothing better exists.
+
+## Several properties per client (Step 4, 2026-12-14)
+
+A client workspace (organization) holds many properties. A Creative Lab **project is the property**: files, voices,
+videos and AI results already carry `projectId`, so there is no new collection and no data migration. Existing
+projects appear as properties as they are. Backup taken before the work: `D:\backups\creative_lab_2026-12-14`.
+
+**Backend** (`src/modules/creativelab/properties.ts`, routes under `/api/v1/admin/creative-lab`)
+- `GET /projects?status=active|archived|all` (default `active`; a project with no status counts as active).
+- `POST /projects/:id/archive` and `/restore`. Archive is reversible and deletes nothing. It is refused with 409
+  `PROPERTY_BUSY` while a file is being analysed, a voice is being made or a video is rendering.
+- An archived property can be read, restored or hard-deleted (existing route), but every other write is refused with
+  409 `PROJECT_ARCHIVED` (checked in `tenantGuard.ts`, so uploads, voices, reels and results are all covered).
+- `PUT /projects/:id/details`: name (required) plus developer, locality, city, type, configurations, highlights and
+  amenities. No AI request. Values are kept in `briefOverrides` and win over later AI re-reading of the text.
+- `GET/PUT /preferences/last-property`: last property per user per client (`creativelabpreferences`, unique on user +
+  organization). Returns `null` if the property was archived or is not visible to the user.
+- Isolation is unchanged: the client comes from the user's membership, never the body. Another client's property id
+  answers 404 on every route, including the new ones.
+
+**AI scoping.** Each file is analysed with only its own property's facts and its own picture (one request per file);
+`tests/creativelab_properties.test.ts` records the real request and checks that property A never contains B's picture
+or text. Veo is not used in Creative Lab. A video started on a property keeps that `projectId` whatever is selected later.
+
+**Frontend** (`PropertySwitcher.tsx`, `PropertyDetailsForm.tsx`, `AdminCreativeLabPage.tsx`)
+- Header dropdown (both Video Studio and Lab tools) with file counts, "Show archived", Archive, and a Restore banner.
+- The page opens the last-used property (server side), else the newest. Switching clears the selected file; the
+  query key includes the property id, so the old property's data is not shown, and the Studio dims while loading.
+- Upload progress is tagged with its property, so a switch mid-upload does not show it under the wrong one.
+- "Property details" card in Lab tools edits the fields above.
+
+**Not done / limits.** No new hard delete. Upload storage paths stay `creative-lab/<orgId>/<kind>/<uuid>` (no
+per-property folder). Two old projects with no client stay visible to platform admins only.
