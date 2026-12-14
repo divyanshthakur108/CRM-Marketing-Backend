@@ -126,3 +126,29 @@ scale, and shows a distance only where one was given. A price screen needs a pri
 confirmation (`priceConfirmed`); it is never added automatically.
 
 Speed: about 3 to 4 minutes for a 33-second reel on the development laptop.
+
+## Professional quality pass (Step 3, 2026-12-14)
+
+No paid service is used. Everything below runs on the computer with ffmpeg, arithmetic and the Remotion template.
+
+- **Footage check** (`studio/footage.ts`): samples each file at 4 pictures a second and measures sharpness, camera
+  shake (how much the movement changes) and brightness. It also makes a small fingerprint to spot the same footage
+  uploaded twice. Results are cached by file hash in `<RENDER_TEMP_DIR>/footage-cache`. Files are only read, never
+  changed or deleted. Blurry or shaky files rank lower; the best seconds of a clip are chosen.
+- **Narration matching** (`studio/narration.ts`, `studio/autoPlan.ts`): `POST /projects/:id/studio/auto-plan` accepts
+  `voiceId`. Each spoken line (Punjabi, Hindi or English keywords) is matched to a topic and gets one scene showing
+  it: location → map, amenities → amenities screen, kitchen → a kitchen clip, and so on. A room is never named on a
+  shot of something else; if no clip shows a room the notes say so. Office rooms, ceiling-only shots and
+  hands-in-cupboard close-ups are avoided using the AI's own shot descriptions.
+- **Stabilising** (`animated.ts`, `stabiliser`): `vidstabdetect` then `vidstabtransform` on every video clip. If this
+  ffmpeg lacks vidstab the clip is used as it is (a warning is logged). On three real clips shake fell 28–56%.
+- **Template** (`remotion/src/Reel.tsx`): camera move per scene (push, pull, drift, tilt; set by the room, never the
+  same twice in a row), a transition per scene type (rise, slide, dissolve, zoom, doors), kinetic captions placed
+  above the bottom safe zone (gold keywords may span several words: `*3 & 4 BHK*`), a map with curved connections to
+  the named places, amenity cards with line icons, and a new opening and closing card.
+- **Workflow**: switching style re-arranges an untouched automatic plan; a hand-made plan keeps its order and gains the
+  map and amenities screens. The approved voice and the property name as title persist after a reload.
+
+Limits: caption words are timed inside each spoken line by word length, not by true speech alignment (there is no
+free Punjabi aligner here), and the captions are in the script language the user typed. Source clips are low
+resolution, which limits sharpness. A clip with no good seconds is still used if nothing better exists.

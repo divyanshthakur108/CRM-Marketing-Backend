@@ -195,7 +195,8 @@ const Opening: React.FC<{ scene: AnimatedScene; reel: ReelProps }> = ({ scene, r
   return (
     <AbsoluteFill style={{ background: INK }}>
       <AbsoluteFill style={{ clipPath: `inset(${9 * (1 - open)}% 0 ${9 * (1 - open)}% 0)` }}><Footage scene={scene} dim={0.1} move="pull" /></AbsoluteFill>
-      <div style={{ ...centre, top: 940 }}>
+      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(8,6,3,0) 42%, rgba(8,6,3,.62) 58%, rgba(8,6,3,.86) 100%)" }} />
+      <div style={{ ...centre, top: 1010 }}>
         <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 22, opacity: spread * stay }}>
           {dash(false)}<div style={{ ...kicker, letterSpacing: 8 + 6 * (1 - spread) }}>Presenting</div>{dash(true)}
         </div>
