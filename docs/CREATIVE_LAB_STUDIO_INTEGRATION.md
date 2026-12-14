@@ -264,3 +264,40 @@ cutting. Archived properties are read-only.
 
 **Not done in this phase:** the timeline composer and rendering (Phase 3), 16:9 and smart crop (Phase 4). A clip's file name is not
 the clip name (it is a random id), so renaming never moves files.
+
+## Clip library, Phase 3: timeline composer and 9:16 render (Step 5, 2026-12-14)
+
+**Collection** `creativelabtimelines` (`clips/timeline.ts`): organization, property, name, aspect (`9:16` only for now), origin
+(`manual | auto | ai`), `items` (the edit list), transition (`fade | cut`), music (optional), notes, status
+`DRAFT | QUEUED | RENDERING | DONE | FAILED`, progress, stage, error, step log, output (file, size, length, size in pixels).
+
+**Edit list (JSON):** `items: [{clipId, inSec, outSec, caption?}]`. `inSec`/`outSec` are seconds inside the clip (missing = the whole clip).
+`GET .../timelines/:id/edit-list` returns it as plain JSON. Checks on every save and again just before a render: all clips belong to this
+property, are cut (READY) and not archived; the part used lies inside the clip and is at least 1 s; 1 to 30 clips; the video is 3 to 90 s
+(fades overlap clips by 0.4 s). A clip archived after saving makes the render stop with a clear message instead of using it.
+
+**Storyboard**
+- *Free:* `POST .../timelines/auto {targetSeconds}` picks the best clip per category in story order (aerial, exterior, living room,
+  interior, kitchen, bedroom, bathroom, balcony / view, amenities, location, construction, other), then the next best until the target is
+  near. A clip is never used twice and clips of one video are not put back to back when another fits. No AI.
+- *AI (paid, approval first):* `GET .../timelines/ai/estimate` gives tokens, dollars (at most) and today's usage; `POST .../timelines/ai` needs
+  `approve:true` or answers 400 `APPROVAL_REQUIRED` without calling Gemini. Text only, 1 request: the clip list (id, category, length, scores,
+  description). No video, no property facts, only this property's clips. The answer is checked: invented ids are dropped, an id used twice
+  is used once, seconds are kept inside the clip. If nothing usable is left (or the request fails) the free arrangement is saved instead and
+  the notes say so. The daily Gemini limit is honoured. Never run automatically, never on restart.
+
+**Render** (`POST .../timelines/:id/render`, free, ffmpeg on this server, one at a time per property): every clip is scaled to fill and
+centre-cropped to 1080×1920, 30 fps, joined with soft fades (or straight cuts), optional music mixed with the existing reel audio graph (levelled, fade in/out). Clip sound is not used. Output
+is checked (length within 0.5 s, size) before it is saved under `creative-lab/<org>/timelines/`. Clips are only read. A render
+interrupted by a restart is marked FAILED with "press Make video again" at startup (it costs nothing to run again). A property cannot be
+archived while a render is running.
+
+**Routes:** list / create / get / put / archive / restore timelines, `auto`, `ai/estimate`, `ai`, `render`, `edit-list`. Same tenant guard
+as the clips; a timeline of another property or client answers 404.
+
+**Screen:** Clip Library → "Make a video": arrange automatically (free), arrange with AI (estimate box with dollars, Approve), start by hand;
+an editor with each clip's picture, from / to seconds, move up / down, remove, add a clip, soft fade or cut, total length, Save, "Make video
+(free)", a progress state, the finished 9:16 player and download, and the JSON edit list.
+
+**Not in this phase (Phase 4):** 16:9, smart crop (landscape clips are centre-cropped for now, so the sides of a wide shot are lost),
+captions, branding / end card, music picker in the screen (the API already accepts a music file), voice-over.
