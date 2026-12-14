@@ -300,6 +300,8 @@ describe('timeline composer', () => {
         expect((await request(app)[method](`${base}/projects/${propA2}/timelines/${t._id}${suffix}`).set(auth('A'))).status).toBe(404);
       }
       expect((await request(app).put(`${base}/projects/${propA}/timelines/${t._id}`).set(auth('B')).send({ name: 'x', items: [{ clipId: clipIds.foreign }] })).status).toBe(404);
+      const listA = await request(app).get(`${base}/projects/${propA}/timelines`).set(auth('A'));
+      expect(listA.body.data[0].items[0].clip).toMatchObject({ name: expect.any(String), status: 'READY' }); // the list carries clip names and pictures
       const listB = await request(app).get(`${base}/projects/${propB}/timelines`).set(auth('B'));
       expect(listB.body.data).toEqual([]);
       expect((await request(app).get(`${base}/projects/${propA}/timelines`).set(auth('B'))).status).toBe(404);

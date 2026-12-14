@@ -54,7 +54,8 @@ const bodySchema = z.object({
 router.get('/projects/:id/timelines', asyncHandler(async (req, res) => {
   const archived = req.query.status === 'archived';
   const rows = await CreativeLabTimeline.find({ projectId: req.params.id, archived }).sort({ updatedAt: -1 }).limit(50);
-  sendSuccess(res, rows.map((t) => view(t)));
+  const clips = await clipMap(rows.flatMap((t) => t.items));
+  sendSuccess(res, rows.map((t) => view(t, clips)));
 }));
 
 router.post('/projects/:id/timelines', validate({ body: bodySchema }), asyncHandler(async (req, res) => {
