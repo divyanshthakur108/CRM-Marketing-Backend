@@ -82,6 +82,9 @@ const envSchema = z.object({
   SMTP_FROM: z.string().default('RealCRM Platform <no-reply@realcrm.in>'),
   MEDIA_MAX_IMAGE_MB: z.coerce.number().default(10),
   MEDIA_MAX_VIDEO_MB: z.coerce.number().default(200),
+  /** Creative Lab clip library: biggest original video accepted through the chunked upload, and longest it may run */
+  SOURCE_VIDEO_MAX_MB: z.coerce.number().default(1024),
+  SOURCE_VIDEO_MAX_MINUTES: z.coerce.number().default(20),
   MEDIA_MAX_PDF_MB: z.coerce.number().default(20),
   MEDIA_MAX_FILES_PER_PROJECT: z.coerce.number().default(100),
   MEDIA_UPLOAD_RATE_LIMIT: z.coerce.number().default(120),
@@ -149,6 +152,8 @@ const parseEnv = () => {
     SMTP_FROM: process.env.SMTP_FROM || 'RealCRM Platform <no-reply@realcrm.in>',
     MEDIA_MAX_IMAGE_MB: process.env.MEDIA_MAX_IMAGE_MB ? parseInt(process.env.MEDIA_MAX_IMAGE_MB, 10) : 10,
     MEDIA_MAX_VIDEO_MB: process.env.MEDIA_MAX_VIDEO_MB ? parseInt(process.env.MEDIA_MAX_VIDEO_MB, 10) : 200,
+    SOURCE_VIDEO_MAX_MB: process.env.SOURCE_VIDEO_MAX_MB ? parseInt(process.env.SOURCE_VIDEO_MAX_MB, 10) : 1024,
+    SOURCE_VIDEO_MAX_MINUTES: process.env.SOURCE_VIDEO_MAX_MINUTES ? parseInt(process.env.SOURCE_VIDEO_MAX_MINUTES, 10) : 20,
     MEDIA_MAX_PDF_MB: process.env.MEDIA_MAX_PDF_MB ? parseInt(process.env.MEDIA_MAX_PDF_MB, 10) : 20,
     MEDIA_MAX_FILES_PER_PROJECT: process.env.MEDIA_MAX_FILES_PER_PROJECT ? parseInt(process.env.MEDIA_MAX_FILES_PER_PROJECT, 10) : 100,
     MEDIA_UPLOAD_RATE_LIMIT: process.env.MEDIA_UPLOAD_RATE_LIMIT ? parseInt(process.env.MEDIA_UPLOAD_RATE_LIMIT, 10) : 120,

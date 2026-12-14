@@ -148,6 +148,59 @@ export async function probeMedia(filePath: string): Promise<MediaProbe> {
   };
 }
 
+export interface VideoDetails {
+  durationSeconds: number;
+  width: number;
+  height: number;
+  fps: number;
+  codec: string;
+  hasAudio: boolean;
+  /** Camera turn in degrees (phone videos are often stored sideways with a turn flag) */
+  rotation: number;
+  orientation: 'portrait' | 'landscape' | 'square';
+}
+
+/** Everything the clip library shows about an original: size as it is DISPLAYED (turn flag applied), fps, codec */
+export async function probeVideoDetails(filePath: string): Promise<VideoDetails> {
+  const args = ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation:stream_tags=rotate', '-of', 'json', filePath];
+  const output = await new Promise<string>((resolve, reject) => {
+    const proc = spawnFfprobe(args);
+    let out = '';
+    let err = '';
+    proc.stdout?.on('data', (d: Buffer) => (out += d.toString()));
+    proc.stderr?.on('data', (d: Buffer) => (err += d.toString()));
+    proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`ffprobe failed: ${err.slice(-300)}`))));
+  });
+  const json = JSON.parse(output) as {
+    format?: { duration?: string };
+    streams?: Array<{
+      codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string;
+      tags?: { rotate?: string }; side_data_list?: Array<{ rotation?: number }>;
+    }>;
+  };
+  const video = json.streams?.find((s) => s.codec_type === 'video');
+  if (!video || !video.width || !video.height) throw new Error('This file has no video track');
+  const rate = (v?: string) => {
+    const [a, b] = (v || '').split('/').map(Number);
+    return a && b ? a / b : 0;
+  };
+  const rotation = Math.abs(Math.round(Number(video.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? video.tags?.rotate ?? 0))) % 360;
+  const turned = rotation === 90 || rotation === 270;
+  const width = turned ? video.height : video.width;
+  const height = turned ? video.width : video.height;
+  return {
+    durationSeconds: Number(json.format?.duration) || 0,
+    width,
+    height,
+    fps: Math.round((rate(video.avg_frame_rate) || rate(video.r_frame_rate)) * 100) / 100,
+    codec: video.codec_name || 'unknown',
+    hasAudio: Boolean(json.streams?.some((s) => s.codec_type === 'audio')),
+    rotation,
+    orientation: Math.abs(width - height) < Math.min(width, height) * 0.05 ? 'square' : width > height ? 'landscape' : 'portrait',
+  };
+}
+
 /** Escapes a file path for use inside an ffmpeg filtergraph option (e.g. subtitles=filename=...). */
 export function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, '/').replace(/([:'[\],;])/g, '\\$1');

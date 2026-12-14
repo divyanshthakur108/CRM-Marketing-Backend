@@ -16,6 +16,9 @@ import { runFfmpeg } from '../../src/utils/ffmpeg.js';
 /** Test-only fake. Never used by the running app. */
 export class MockAIProvider implements IAIProvider {
   public readonly name = 'mock';
+  /** Tests set these to see what was asked, or to make the AI answer something specific */
+  public static lastClipPrompt = '';
+  public static clipAnswer: unknown = null;
 
   public isConfigured(): boolean {
     return true;
@@ -55,6 +58,15 @@ export class MockAIProvider implements IAIProvider {
           legalAndHashtags: `#${project.replace(/\s+/g, '')}`,
         })),
       } as T;
+    }
+    if (feature === 'Creative Lab clip library analysis') {
+      MockAIProvider.lastClipPrompt = prompt;
+      if (MockAIProvider.clipAnswer instanceof Error) throw MockAIProvider.clipAnswer;
+      if (MockAIProvider.clipAnswer) return MockAIProvider.clipAnswer as T;
+      const seconds = Number(prompt.match(/video is ([\d.]+) seconds/)?.[1] || 30);
+      const step = seconds / 3;
+      const cats = ['exterior', 'living_room', 'bedroom'];
+      return { moments: cats.map((c, i) => ({ start: +(i * step + 0.5).toFixed(1), end: +(i * step + 0.5 + Math.min(8, step - 1)).toFixed(1), description: `Test ${c} view`, category: c, tags: [c.replace('_', ' ')], quality: 0.8, usefulness: 0.7 })) } as T;
     }
     if (feature === 'AI presenter script') {
       const rooms = ['EXTERIOR', 'LIVING', 'BEDROOM', 'BALCONY'];

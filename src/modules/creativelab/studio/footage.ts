@@ -157,10 +157,10 @@ export function bestWindow(r: FootageReport, from: number, to: number, seconds: 
   return best;
 }
 
-function sample(file: string, still: boolean): Promise<Uint8Array[]> {
+function sample(file: string, still: boolean, seconds = 180): Promise<Uint8Array[]> {
   const vf = `${still ? '' : `fps=${SAMPLE_FPS},`}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},format=gray`;
   return new Promise((resolve, reject) => {
-    const proc = spawnFfmpeg(['-v', 'error', '-i', file, '-vf', vf, '-t', '180', '-f', 'rawvideo', '-']);
+    const proc = spawnFfmpeg(['-v', 'error', '-i', file, '-vf', vf, '-t', String(seconds), '-f', 'rawvideo', '-']);
     const chunks: Buffer[] = [];
     proc.stdout?.on('data', (d: Buffer) => chunks.push(d));
     proc.stderr?.on('data', () => undefined);
@@ -178,15 +178,16 @@ function sample(file: string, still: boolean): Promise<Uint8Array[]> {
 const cacheDir = () => path.join(process.env.RENDER_TEMP_DIR || os.tmpdir(), 'footage-cache');
 
 /** Measures a file once and remembers the result by its content hash */
-export async function analyseFootage(key: string, file: () => Promise<string>, kind: 'image' | 'video'): Promise<FootageReport> {
-  const cached = path.join(cacheDir(), `${key.replace(/[^a-z0-9_-]/gi, '')}.json`);
+export async function analyseFootage(key: string, file: () => Promise<string>, kind: 'image' | 'video', seconds = 180): Promise<FootageReport> {
+  // a longer look (the clip library measures up to 10 minutes) is cached apart from the usual 3-minute one
+  const cached = path.join(cacheDir(), `${key.replace(/[^a-z0-9_-]/gi, '')}${seconds === 180 ? '' : `-${seconds}`}.json`);
   try {
     const r = JSON.parse(await fs.readFile(cached, 'utf8')) as FootageReport;
     if (r.version === VERSION) return r;
   } catch {
     // not measured yet
   }
-  const r = report(await sample(await file(), kind === 'image'));
+  const r = report(await sample(await file(), kind === 'image', seconds));
   await fs.mkdir(cacheDir(), { recursive: true });
   await fs.writeFile(cached, JSON.stringify(r), 'utf8');
   return r;

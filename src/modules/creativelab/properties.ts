@@ -9,6 +9,7 @@ import { AppError } from '../../utils/AppError.js';
 import { cleanBrief, type ProjectBrief } from './knowledge.js';
 import { CreativeLabAsset, CreativeLabPreference, CreativeLabProject, ICreativeLabProject } from './model.js';
 import { CreativeLabReel, CreativeLabVoice } from './studio/model.js';
+import { CreativeLabJob } from './clips/model.js';
 
 export type PropertyView = 'active' | 'archived' | 'all';
 
@@ -29,12 +30,13 @@ async function getDoc(projectId: string): Promise<ICreativeLabProject> {
 /** Hides a property from the lists. Refused while something is still being made for it */
 export async function archiveProject(projectId: string): Promise<ICreativeLabProject> {
   const project = await getDoc(projectId);
-  const [analysing, voices, reels] = await Promise.all([
+  const [analysing, voices, reels, clipJobs] = await Promise.all([
     CreativeLabAsset.exists({ projectId: project._id, status: { $in: ['QUEUED', 'ANALYZING'] } }),
     CreativeLabVoice.exists({ projectId: project._id, status: 'WORKING' }),
     CreativeLabReel.exists({ projectId: project._id, status: { $in: ['QUEUED', 'RENDERING'] } }),
+    CreativeLabJob.exists({ projectId: project._id, status: { $in: ['QUEUED', 'RUNNING'] } }),
   ]);
-  if (analysing || voices || reels) {
+  if (analysing || voices || reels || clipJobs) {
     throw AppError.conflict('Something is still being made for this property. Archive it when that has finished.', 'PROPERTY_BUSY');
   }
   project.status = 'ARCHIVED';

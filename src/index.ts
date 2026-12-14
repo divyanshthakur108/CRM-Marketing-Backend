@@ -6,6 +6,8 @@ import { env } from './config/env.js';
 import { initAllIndexes } from './models/initIndexes.js';
 import { rollingScheduler } from './scheduler/rollingScheduler.js';
 import { startWorkerLoop, stopWorker } from './worker.js';
+import { resumeJobs } from './modules/creativelab/clips/jobs.js';
+import './modules/creativelab/clips/service.js';
 import mongoose from 'mongoose';
 
 // Environment configurations loaded from .env
@@ -19,6 +21,8 @@ async function bootstrap() {
     if (env.NODE_ENV !== 'test') {
       rollingScheduler.startDailyScheduler();
       startWorkerLoop().catch((err) => logger.error({ err }, 'Worker loop error'));
+      // clip library jobs that were running when the server stopped continue (or fail after 3 tries)
+      resumeJobs().then((n) => n && logger.info(`Resumed ${n} clip library job(s)`)).catch((err) => logger.error({ err }, 'Could not resume clip library jobs'));
     }
   } else {
     logger.warn(
