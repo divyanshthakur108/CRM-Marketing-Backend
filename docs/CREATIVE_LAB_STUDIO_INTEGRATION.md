@@ -301,3 +301,21 @@ an editor with each clip's picture, from / to seconds, move up / down, remove, a
 
 **Not in this phase (Phase 4):** 16:9, smart crop (landscape clips are centre-cropped for now, so the sides of a wide shot are lost),
 captions, branding / end card, music picker in the screen (the API already accepts a music file), voice-over.
+
+## Clip library, Phase 4: 16:9, smart crop, captions, closing card, music (Step 5, 2026-12-14)
+
+All free (ffmpeg and sharp on this server). No new AI call: the only paid call in the composer is still the approved text storyboard.
+
+- **Shape:** each timeline is `9:16` (1080×1920) or `16:9` (1920×1080); chosen when arranging or in the editor. Changing it makes the video a draft again.
+- **Framing per clip** (`clips/framing.ts`): `smart` (default), `center`, `fit`.
+  - *Smart crop:* for a clip wider than the frame, 5 frames of the part used are measured and the crop window is placed where the most detail
+    (edges) is, with a small pull to the middle so a flat wall does not make it jump to a side. No AI. A clip as tall as the frame is only trimmed top and bottom.
+  - *Fit:* the whole picture is shown over a blurred, slightly darkened copy of itself. Use it for a portrait clip in a wide video, or a wide shot you do not want to lose the sides of.
+  - Not face or object tracking: it follows detail, not meaning. Per-clip override is always there.
+- **Captions:** optional text per clip, burned in with the bundled Noto Sans through libass. They sit above the bottom UI zone (400 px at 1080×1920, 64 px side margins; 16:9 keeps 110 px / 160 px) and never on the closing card. A switch turns all captions off.
+- **Closing card** (on by default, 3.5 s): dark card with the property name, "By <developer>", contact and "RERA: …", plus the client's logo when there is one, and the line "Real property footage" and the music credit. Only what the property's own details contain is drawn: a missing contact or RERA is simply left out, nothing is made up. Text uses the bundled Playfair Display / Noto Sans so it looks the same on every machine; long names shrink to stay inside the side margins.
+- **Music:** pick a licensed track from the existing music library, set volume; it is levelled, faded in and out and mixed with the existing reel audio graph. A file that is not a library music file is refused. Clip sound is still not used. The credit the licence asks for is printed on the closing card.
+- **API additions:** `aspect`, `endCard`, `captions`, `framing` and `caption` per item are accepted by create / put / auto / ai and returned by `edit-list`.
+- **Tests:** framing and caption maths, smart-focus on clips with detail left or right, closing card only with given details, 16:9 render with portrait and wide clips, caption drawn in the right place and off when switched off, music render with sound, plus the earlier timeline tests.
+
+**Not done:** voice-over for the composer, face/object-aware crop, per-clip speed or colour, drag-and-drop timeline, near-duplicate removal across different original videos.
