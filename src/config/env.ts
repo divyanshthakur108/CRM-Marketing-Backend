@@ -119,6 +119,7 @@ const parseEnv = () => {
     GROQ_API_KEY: process.env.GROQ_API_KEY || '',
     GROQ_VISION_MODEL: process.env.GROQ_VISION_MODEL || undefined,
     GROQ_DAILY_LIMIT: process.env.GROQ_DAILY_LIMIT || undefined,
+    GEMINI_DAILY_LIMIT: process.env.GEMINI_DAILY_LIMIT || undefined,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || '',
     OPENROUTER_VISION_MODEL: process.env.OPENROUTER_VISION_MODEL || undefined,
     OPENROUTER_DAILY_LIMIT: process.env.OPENROUTER_DAILY_LIMIT || undefined,
