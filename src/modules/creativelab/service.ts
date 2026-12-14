@@ -102,7 +102,8 @@ export class CreativeLabService {
       const raw = await getAIProvider().generateJson(buildBriefPrompt(project.infoText), {
         feature: 'Creative Lab project facts',
       });
-      project.brief = cleanBrief(raw);
+      // what was typed into the details form wins over what the AI reads
+      project.brief = { ...cleanBrief(raw), ...(project.briefOverrides || {}) };
       project.briefStatus = 'DONE';
       project.briefError = undefined;
     } catch (err) {

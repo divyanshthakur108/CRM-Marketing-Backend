@@ -28,6 +28,11 @@ export interface ICreativeLabProject extends Document {
   /** Facts the AI pulled out of infoText (only what was written) */
   brief?: ProjectBrief;
   briefError?: string;
+  /** ACTIVE (or missing, on older records) or ARCHIVED: hidden from the lists, nothing deleted */
+  status?: 'ACTIVE' | 'ARCHIVED';
+  archivedAt?: Date;
+  /** Fields typed into the details form. They win over what the AI reads from the text */
+  briefOverrides?: Partial<ProjectBrief>;
   /** Project logo / icon uploaded on the page (used on map cards and reels) */
   brand?: { logoKey: string; logoUrl: string; logoThumb?: string; filename: string; mimeType: string; updatedAt: Date };
   /** Nearby places typed on the page: name + time and/or distance, exactly as given */
@@ -122,6 +127,9 @@ const projectSchema = new Schema<ICreativeLabProject>(
     briefStatus: { type: String, enum: ['PENDING', 'DONE', 'FAILED'], default: 'PENDING' },
     brief: { type: Schema.Types.Mixed },
     briefError: String,
+    status: { type: String, enum: ['ACTIVE', 'ARCHIVED'], default: 'ACTIVE' },
+    archivedAt: Date,
+    briefOverrides: { type: Schema.Types.Mixed },
     brand: {
       type: new Schema(
         { logoKey: String, logoUrl: String, logoThumb: String, filename: String, mimeType: String, updatedAt: Date },
@@ -268,3 +276,20 @@ const resultSchema = new Schema<ICreativeLabResult>(
 resultSchema.index({ projectId: 1, sha256: 1 }, { unique: true });
 
 export const CreativeLabResult = labDb.model<ICreativeLabResult>('CreativeLabResult', resultSchema);
+
+/** The property a user last had open in a client workspace, kept on the server so it survives refresh and login */
+export interface ICreativeLabPreference extends Document {
+  userId: Types.ObjectId;
+  organizationId: Types.ObjectId;
+  lastProjectId: Types.ObjectId | null;
+}
+const preferenceSchema = new Schema<ICreativeLabPreference>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true },
+    lastProjectId: { type: Schema.Types.ObjectId, ref: 'CreativeLabProject', default: null },
+  },
+  { timestamps: true }
+);
+preferenceSchema.index({ userId: 1, organizationId: 1 }, { unique: true });
+export const CreativeLabPreference = labDb.model<ICreativeLabPreference>('CreativeLabPreference', preferenceSchema);

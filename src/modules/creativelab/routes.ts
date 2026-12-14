@@ -12,6 +12,7 @@ import { creativeLabService } from './service.js';
 import { IDEA_TAGS } from './knowledge.js';
 import { checkSetup } from './cleanup.js';
 import studioRouter from './studio/routes.js';
+import { archiveProject, lastProperty, parseView, rememberProperty, restoreProject, updateDetails, withView } from './properties.js';
 import { guardAssetParam, guardProjectParam, guardResultParam, labTenantAccess, platformAdminOnly, projectListFilter } from './tenantGuard.js';
 
 /**
@@ -84,7 +85,60 @@ router.get(
 router.get(
   '/projects',
   asyncHandler(async (req: Request, res: Response) => {
-    sendSuccess(res, await creativeLabService.listProjects(projectListFilter(req)));
+    sendSuccess(res, await creativeLabService.listProjects(withView(projectListFilter(req), parseView(req.query.status))));
+  })
+);
+
+/** The property this user last had open (kept on the server, per client workspace) */
+router.get(
+  '/preferences/last-property',
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, { projectId: await lastProperty(req.user!.userId, req.organizationId!, projectListFilter(req)) });
+  })
+);
+
+router.put(
+  '/preferences/last-property',
+  validate({ body: z.object({ projectId: z.string().length(24).nullable() }) }),
+  asyncHandler(async (req: Request, res: Response) => {
+    await rememberProperty(req.user!.userId, req.organizationId!, projectListFilter(req), req.body.projectId);
+    sendSuccess(res, { projectId: req.body.projectId });
+  })
+);
+
+const listText = z.array(z.string().trim().max(80)).max(40);
+const detailsSchema = z.object({
+  name: z.string().trim().min(1, 'Property name is required').max(120).optional(),
+  developer: z.string().trim().max(120).nullable().optional(),
+  locality: z.string().trim().max(120).nullable().optional(),
+  city: z.string().trim().max(120).nullable().optional(),
+  propertyType: z.string().trim().max(120).nullable().optional(),
+  configurations: listText.optional(),
+  highlights: listText.optional(),
+  amenities: listText.optional(),
+});
+
+/** Saves the typed detail fields (no AI request) */
+router.put(
+  '/projects/:id/details',
+  validate({ body: detailsSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await updateDetails(req.params.id, req.body));
+  })
+);
+
+/** Hides a property from the lists (reversible; nothing is deleted) */
+router.post(
+  '/projects/:id/archive',
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await archiveProject(req.params.id));
+  })
+);
+
+router.post(
+  '/projects/:id/restore',
+  asyncHandler(async (req: Request, res: Response) => {
+    sendSuccess(res, await restoreProject(req.params.id));
   })
 );
 

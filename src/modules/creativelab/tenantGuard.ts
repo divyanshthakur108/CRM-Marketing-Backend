@@ -69,10 +69,17 @@ export function projectListFilter(req: Request): FilterQuery<ICreativeLabProject
 
 const notFound = (what: string) => AppError.notFound(`${what} not found`);
 
+/** An archived property can be looked at, restored or deleted, but nothing new may be made for it */
+const allowedWhenArchived = (req: Request) =>
+  req.method === 'GET' || req.method === 'HEAD' || /\/projects\/[0-9a-f]{24}\/restore$/.test(req.path) || (req.method === 'DELETE' && /\/projects\/[0-9a-f]{24}$/.test(req.path));
+
 async function projectFor(req: Request, projectId: unknown, what: string) {
   if (!isId(projectId)) throw notFound(what);
-  const project = await CreativeLabProject.findById(projectId).select('organizationId').lean();
+  const project = await CreativeLabProject.findById(projectId).select('organizationId status').lean();
   if (!project || !projectVisible(project, req)) throw notFound(what);
+  if (project.status === 'ARCHIVED' && !allowedWhenArchived(req)) {
+    throw AppError.conflict('This property is archived. Restore it to make changes.', 'PROJECT_ARCHIVED');
+  }
   return project;
 }
 
