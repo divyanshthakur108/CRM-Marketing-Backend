@@ -229,3 +229,38 @@ No new dependency (ffmpeg and ffprobe are already required).
 **Limits:** only the first 10 minutes are measured and analysed. Gemini's timestamps are approximate, which is why
 boundaries snap to cuts. The token numbers are an estimate from Google's published video rate; the price is not shown
 because it depends on the account's current Gemini rates.
+
+## Clip library, Phase 2: cutting clips and the library (Step 5, 2026-12-14)
+
+No AI and no cost in this phase. Cutting only reads the original.
+
+**Collection** `creativelabclips` (`clips/model.ts`): organization, property, source video, name, start / end / duration (seconds in the
+original), description, category, tags, quality, usefulness, file (`creative-lab/<orgId>/clips/<uuid>.mp4`), size, resolution, fps,
+orientation, audio, thumbnail, status `QUEUED | PROCESSING | READY | FAILED`, error, `archived`, `trimmed`. Clips live apart from
+originals (different folder and collection); one clip can be used in many videos later.
+
+**Cutting** (`clips/extract.ts`, job type `extract`, free so it resumes on its own after a restart)
+- `POST .../sources/:sourceId/extract` makes a clip for every KEPT moment that has none yet (a moment that overlaps an existing clip
+  by more than half is skipped, archived and failed clips included, so nothing is made twice), then cuts them one by one.
+- The cut is frame accurate: ffmpeg seeks before the input and encodes again with libx264 CRF 16, never stream copy (which can only
+  start on a keyframe). Size, frame rate and shape stay those of the original (only an odd size is rounded to even). Sound is kept.
+  After the cut the file is measured: if its length is off by more than about a quarter second it counts as failed.
+- Thumbnail: the sharpest well-lit, steady second inside the clip (from the free per-second checks), not the first frame.
+- One clip failing does not stop the others: it is marked FAILED with the reason, the rest are saved, the job is DONE. Only if none
+  could be cut does the job fail. `POST .../extract/retry` cuts only the failed ones. Every clip is a line in the job log.
+- Near-duplicate removal happens inside one original (overlapping moments, in `analysis.ts`); it does not yet compare different originals.
+
+**Library API** (`clips/routes.ts`): `GET /projects/:id/clips?status=active|archived|all&category&tag&sourceId&q` (also returns the tags and
+categories in use), `GET` / `PATCH` (name, tags, category) a clip, `PUT .../clips/:clipId/trim {start,end}` (1 to 30 s, inside the video;
+cuts again, and the file it replaces is deleted only after the new one is ready), `POST .../archive` and `.../restore`, and
+`POST /projects/:id/clips/bulk {ids, action: archive|restore|addTags|setCategory}`. A bulk call with any id that is not in the property
+changes nothing and answers 404. The storage path is not sent to the browser. Isolation is the same tenant guard as before, plus a check
+that the clip belongs to the property in the URL.
+
+**Screen** (`ClipLibrary.tsx`, `ClipGrid.tsx`): Clip Library tab has two parts, Clips and Original videos. The grid has filters (category, tag,
+original video, name), a hover preview, click to open a player with details, rename / tags / category, trim start and end with "Cut
+again", archive / restore, a multi-select bar (archive, restore, add tags, set category), and a status on every card while it is waiting or
+cutting. Archived properties are read-only.
+
+**Not done in this phase:** the timeline composer and rendering (Phase 3), 16:9 and smart crop (Phase 4). A clip's file name is not
+the clip name (it is a random id), so renaming never moves files.
