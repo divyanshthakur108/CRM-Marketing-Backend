@@ -14,7 +14,9 @@ import { generateAccessToken } from '../src/utils/token.js';
 import { probeVideoDetails, runFfmpeg } from '../src/utils/ffmpeg.js';
 import { defaultStorage } from '../src/storage/localStorage.adapter.js';
 import { CreativeLabClip, type ICreativeLabClip } from '../src/modules/creativelab/clips/model.js';
-import { CreativeLabTimeline, FADE, autoArrange, buildVideoGraph, markStaleRenders, parseStoryboard, setTimelineSizeOverride, totalSeconds, waitForRenders } from '../src/modules/creativelab/clips/timeline.js';
+import sharp from 'sharp';
+import { buildCaptionAss, coverFilter, fitGraph, renderEndCard, smartFocus } from '../src/modules/creativelab/clips/framing.js';
+import { CreativeLabTimeline, END_CARD_SECONDS, FADE, autoArrange, buildVideoGraph, markStaleRenders, parseStoryboard, setTimelineSizeOverride, totalSeconds, waitForRenders } from '../src/modules/creativelab/clips/timeline.js';
 import { MockAIProvider } from './fakes/fakeAIProvider.js';
 
 const base = '/api/v1/admin/creative-lab';
@@ -37,6 +39,31 @@ describe('timeline: unit rules', () => {
     expect(label).toBe('vout');
     expect(total).toBeCloseTo(12 - 2 * FADE, 2);
     expect(buildVideoGraph([{ inSec: 0, outSec: 5 }, { inSec: 0, outSec: 4 }], { width: 10, height: 20, transition: 'cut' }).graph.at(-1)).toContain('concat=n=2');
+  });
+
+  it('crops a wide clip at the chosen spot, and only trims top and bottom of a clip that is already tall', () => {
+    const f = coverFilter({ srcW: 1280, srcH: 720, W: 1080, H: 1920, framing: 'smart', focusX: 0.8 });
+    expect(f).toContain('scale=-2:1920');
+    expect(f).toContain("crop=1080:1920:'(iw-1080)*0.8':0");
+    expect(coverFilter({ srcW: 1280, srcH: 720, W: 1080, H: 1920, framing: 'center' })).toContain('force_original_aspect_ratio=increase');
+    expect(coverFilter({ srcW: 720, srcH: 1280, W: 1080, H: 1920, framing: 'smart', focusX: 0.9 })).toContain('force_original_aspect_ratio=increase');
+    expect(fitGraph('a', 'b', 1920, 1080).join(';')).toMatch(/boxblur.*overlay=\(W-w\)\/2:\(H-h\)\/2/);
+  });
+
+  it('keeps captions above the bottom zone (380 px of 1920) and inside the side margins, scaled to the real size', () => {
+    const big = buildCaptionAss({ aspect: '9:16', width: 1080, height: 1920, lines: [{ text: 'Spacious {living} room', start: 1, end: 4 }] });
+    expect(big).toMatch(/Style: Cap,Noto Sans,64,.*,2,64,64,400,1/);
+    expect(big).toContain('Spacious living room'); // braces are removed so text cannot be read as a style command
+    const small = buildCaptionAss({ aspect: '9:16', width: 270, height: 480, lines: [] });
+    expect(small).toMatch(/,2,16,16,100,1/);
+    expect(buildCaptionAss({ aspect: '16:9', width: 1920, height: 1080, lines: [] })).toMatch(/,2,160,160,110,1/);
+  });
+
+  it('puts a closing card at the end of the graph, after the last fade', () => {
+    const g = buildVideoGraph([{ inSec: 0, outSec: 5 }, { inSec: 0, outSec: 4 }, { inSec: 0, outSec: END_CARD_SECONDS, card: true }], { width: 108, height: 192, transition: 'fade' });
+    expect(g.graph.some((l) => l.includes('trim=duration=3.500'))).toBe(true);
+    expect(g.total).toBeCloseTo(9 + END_CARD_SECONDS - 2 * FADE, 2);
+    expect(g.starts).toEqual([0, 4.6, 8.2]);
   });
 
   it('arranges clips in story order, never twice, close to the target', () => {
@@ -142,7 +169,7 @@ describe('timeline composer', () => {
       expect(r.body.data).toMatchObject({ name: 'Tour', origin: 'manual', status: 'DRAFT', aspect: '9:16' });
       expect(r.body.data.seconds).toBeCloseTo(3.5 + 6 - FADE, 2);
       const j = await request(app).get(`${base}/projects/${propA}/timelines/${r.body.data._id}/edit-list`).set(auth('A'));
-      expect(j.body.data.items).toEqual([{ clipId: clipIds.ext, inSec: 0.5, outSec: 4 }, { clipId: clipIds.liv, inSec: 0, outSec: 6 }]);
+      expect(j.body.data.items).toEqual([{ clipId: clipIds.ext, inSec: 0.5, outSec: 4, framing: 'smart' }, { clipId: clipIds.liv, inSec: 0, outSec: 6, framing: 'smart' }]);
     });
 
     it('refuses lists that do not make sense, in plain words', async () => {
@@ -238,7 +265,7 @@ describe('timeline composer', () => {
 
   describe('render', () => {
     it('makes a 9:16 video of the right length from landscape clips, and leaves the clips untouched', async () => {
-      const t = (await create('A', propA, { name: 'Render me', items: [{ clipId: clipIds.ext, inSec: 0, outSec: 4 }, { clipId: clipIds.liv, inSec: 1, outSec: 5 }, { clipId: clipIds.kit, inSec: 0, outSec: 3 }] })).body.data;
+      const t = (await create('A', propA, { name: 'Render me', endCard: false, items: [{ clipId: clipIds.ext, inSec: 0, outSec: 4 }, { clipId: clipIds.liv, inSec: 1, outSec: 5 }, { clipId: clipIds.kit, inSec: 0, outSec: 3 }] })).body.data;
       const go = await request(app).post(`${base}/projects/${propA}/timelines/${t._id}/render`).set(auth('A'));
       expect(go.status).toBe(202);
       const done = await waitDone('A', propA, t._id);
@@ -259,7 +286,7 @@ describe('timeline composer', () => {
 
     it('fails with a clear reason when a clip was archived after the list was saved, and works again once it is back', async () => {
       const c = await makeClip('A', propA, 'Soon archived', 'bathroom', 5);
-      const t = (await create('A', propA, { name: 'Will fail', items: [{ clipId: clipIds.ext }, { clipId: c }] })).body.data;
+      const t = (await create('A', propA, { name: 'Will fail', endCard: false, items: [{ clipId: clipIds.ext }, { clipId: c }] })).body.data;
       await CreativeLabClip.updateOne({ _id: c }, { archived: true });
       const no = await request(app).post(`${base}/projects/${propA}/timelines/${t._id}/render`).set(auth('A'));
       expect(no.status).toBe(400);
@@ -270,7 +297,7 @@ describe('timeline composer', () => {
     }, 180_000);
 
     it('marks a render left running by a restart as failed, and it can be run again', async () => {
-      const t = (await create('A', propA, { name: 'Interrupted', items: [{ clipId: clipIds.ext }, { clipId: clipIds.kit }] })).body.data;
+      const t = (await create('A', propA, { name: 'Interrupted', endCard: false, items: [{ clipId: clipIds.ext }, { clipId: clipIds.kit }] })).body.data;
       await CreativeLabTimeline.updateOne({ _id: t._id }, { status: 'RENDERING' });
       expect(await markStaleRenders()).toBeGreaterThanOrEqual(1);
       const after = (await request(app).get(`${base}/projects/${propA}/timelines/${t._id}`).set(auth('A'))).body.data;
@@ -290,6 +317,102 @@ describe('timeline composer', () => {
       expect(r.body.error.code).toBe('PROPERTY_BUSY');
       await CreativeLabTimeline.updateOne({ _id: t._id }, { status: 'DONE' });
     });
+  });
+
+  describe('smart crop, 16:9, captions and closing card', () => {
+    /** a 1280x720 clip where one half is flat grey and the other has detail */
+    const splitClip = async (detail: 'left' | 'right') => {
+      const key = `creative-lab/${users.A.orgId}/clips/${crypto.randomUUID()}.mp4`;
+      const abs = defaultStorage.getAbsolutePath(key);
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      const [l, r] = detail === 'right' ? ['color=gray:s=640x720:r=25:d=4', 'testsrc2=s=640x720:r=25:d=4'] : ['testsrc2=s=640x720:r=25:d=4', 'color=gray:s=640x720:r=25:d=4'];
+      await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', l, '-f', 'lavfi', '-i', r, '-filter_complex', 'hstack', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', abs]);
+      keys.push(key);
+      return { abs, key };
+    };
+
+    it('crops towards the detail, not always the middle', async () => {
+      const right = await splitClip('right');
+      const left = await splitClip('left');
+      expect(await smartFocus(right.abs, 0, 4, 1280, 720, 1080, 1920, work)).toBeGreaterThan(0.65);
+      expect(await smartFocus(left.abs, 0, 4, 1280, 720, 1080, 1920, work)).toBeLessThan(0.35);
+      expect(await smartFocus(right.abs, 0, 4, 720, 1280, 1080, 1920, work)).toBe(0.5); // already tall: nothing to choose
+    });
+
+    it('draws only the details that were given on the closing card', async () => {
+      const a = path.join(work, 'cardA.png');
+      const b = path.join(work, 'cardB.png');
+      const base = { aspect: '9:16' as const, width: 270, height: 480, title: 'Green Heights', accent: '#E0B44D', notes: ['Real property footage'] };
+      const none = await renderEndCard(base, a);
+      const full = await renderEndCard({ ...base, rera: 'PBRERA-TEST-1', contact: '+91 90000 00000', developer: 'Test Developers' }, b);
+      expect(await sharp(a).metadata()).toMatchObject({ width: 270, height: 480 });
+      expect(none.map((t) => t.text)).toEqual(['Green Heights', 'Real property footage']); // no contact, developer or RERA is made up
+      expect(full.map((t) => t.text)).toEqual(['Green Heights', 'By Test Developers', '+91 90000 00000', 'RERA: PBRERA-TEST-1', 'Real property footage']);
+      const wide = await renderEndCard({ ...base, width: 1080, height: 1920, title: 'An Extremely Long Property Name Of Phase Two' }, a);
+      expect(wide[0].size * 0.52 * wide[0].text.length).toBeLessThanOrEqual(1080 - 128 + 1); // fits inside the side margins
+      expect(wide.every((t) => t.y < 1920 - 380 || t.size < 30)).toBe(true); // main text is above the bottom zone; only small notes sit lower
+    });
+
+    it('makes a 16:9 video with a closing card, from landscape and portrait clips', async () => {
+      const portrait = await makeClip('A', propA, 'Portrait clip', 'balcony_view', 4, '360x640');
+      const t = (await create('A', propA, { name: 'Wide', aspect: '16:9', items: [{ clipId: clipIds.ext, inSec: 0, outSec: 4 }, { clipId: portrait, framing: 'fit' }, { clipId: clipIds.liv, inSec: 0, outSec: 4, framing: 'center' }] })).body.data;
+      expect(t.aspect).toBe('16:9');
+      expect(t.endCard).toBe(true);
+      await request(app).post(`${base}/projects/${propA}/timelines/${t._id}/render`).set(auth('A'));
+      const done = await waitDone('A', propA, t._id);
+      expect(done.error).toBeUndefined();
+      expect(done.status).toBe('DONE');
+      expect(done.output).toMatchObject({ width: 480, height: 270 });
+      expect(done.output.durationSeconds).toBeCloseTo(12 - 2 * FADE + END_CARD_SECONDS - FADE, 0);
+      expect(done.notes.join(' ')).toMatch(/blurred copy/);
+      expect(done.notes.join(' ')).toMatch(/closing card/);
+    }, 180_000);
+
+    it('mixes a chosen music file under the video, and refuses a file that is not a music file', async () => {
+      const key = `video-lab/library/${crypto.randomUUID()}.wav`;
+      const abs = defaultStorage.getAbsolutePath(key);
+      await fs.mkdir(path.dirname(abs), { recursive: true });
+      await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', abs]); // shorter than the video: it is looped
+      keys.push(key);
+      const bad = await create('A', propA, { name: 'x', music: { key: 'creative-lab/x/clips/a.mp4' }, items: [{ clipId: clipIds.ext }, { clipId: clipIds.kit }] });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.code).toBe('REEL_BAD_MUSIC');
+      const t = (await create('A', propA, { name: 'With music', endCard: false, music: { key, volume: 0.5 }, items: [{ clipId: clipIds.ext, inSec: 0, outSec: 4 }, { clipId: clipIds.kit, inSec: 0, outSec: 4 }] })).body.data;
+      expect(t.music).toMatchObject({ volume: 0.5 });
+      expect(t.music).not.toHaveProperty('key');
+      await request(app).post(`${base}/projects/${propA}/timelines/${t._id}/render`).set(auth('A'));
+      const done = await waitDone('A', propA, t._id);
+      expect(done.status).toBe('DONE');
+      const d = await probeVideoDetails(defaultStorage.getAbsolutePath((await CreativeLabTimeline.findById(t._id))!.output!.key));
+      expect(d.hasAudio).toBe(true);
+      expect(Math.abs(d.durationSeconds - (8 - FADE))).toBeLessThan(0.5);
+    }, 180_000);
+
+    it('burns captions in above the bottom zone, and not when captions are switched off', async () => {
+      const frame = async (t: any, at: number, out: string) => {
+        const doc = (await CreativeLabTimeline.findById(t._id))!;
+        await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(at), '-i', defaultStorage.getAbsolutePath(doc.output!.key), '-frames:v', '1', out]);
+        return out;
+      };
+      const make = async (name: string, captions: boolean, caption?: string) => {
+        const t = (await create('A', propA, { name, endCard: false, captions, items: [{ clipId: clipIds.liv, inSec: 0, outSec: 6, caption }, { clipId: clipIds.ext, inSec: 0, outSec: 4 }] })).body.data;
+        await request(app).post(`${base}/projects/${propA}/timelines/${t._id}/render`).set(auth('A'));
+        expect((await waitDone('A', propA, t._id)).status).toBe('DONE');
+        return t;
+      };
+      const plain = await make('No captions', true);
+      const withCap = await make('With caption', true, 'Bright living room with garden view');
+      const off = await make('Captions off', false, 'Bright living room with garden view');
+      const rows = async (f: string, from: number, to: number) => sharp(f).extract({ left: 0, top: from, width: 270, height: to - from }).raw().toBuffer();
+      const d = async (a: string, b: string, from: number, to: number) => { const [x, y] = await Promise.all([rows(a, from, to), rows(b, from, to)]); let s = 0; for (let i = 0; i < x.length; i++) s += Math.abs(x[i] - y[i]); return s; };
+      const A = await frame(plain, 2, path.join(work, 'capA.png'));
+      const B = await frame(withCap, 2, path.join(work, 'capB.png'));
+      const C = await frame(off, 2, path.join(work, 'capC.png'));
+      // two separate encodes always differ a little; a caption makes the band where it sits differ far more than the top
+      const band = await d(A, B, 300, 400); // text sits at about 80 % of the height, above the bottom 20 %
+      expect(band).toBeGreaterThan(3 * (await d(A, B, 0, 100)));
+      expect(await d(A, C, 300, 400)).toBeLessThan(band / 2); // switched off: no caption
+    }, 240_000);
   });
 
   describe('isolation', () => {

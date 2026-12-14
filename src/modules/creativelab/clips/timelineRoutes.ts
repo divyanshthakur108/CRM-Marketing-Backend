@@ -42,12 +42,15 @@ async function clipMap(items: Array<{ clipId: unknown }>) {
   return new Map(rows.map((c) => [String(c._id), { name: c.name, thumbnail: c.thumbnail, duration: c.duration, category: c.category, status: c.status, archived: c.archived }]));
 }
 
-const itemSchema = z.object({ clipId: z.string(), inSec: z.number().optional(), outSec: z.number().optional(), caption: z.string().max(220).optional() });
+const itemSchema = z.object({ clipId: z.string(), inSec: z.number().optional(), outSec: z.number().optional(), caption: z.string().max(220).optional(), framing: z.enum(['smart', 'center', 'fit']).optional() });
 const musicSchema = z.object({ key: z.string(), volume: z.number().min(0).max(1).optional(), startSeconds: z.number().min(0).optional() });
 const bodySchema = z.object({
   name: z.string().trim().min(1).max(120),
   items: z.array(itemSchema).min(1).max(30),
   transition: z.enum(['fade', 'cut']).optional(),
+  aspect: z.enum(['9:16', '16:9']).optional(),
+  endCard: z.boolean().optional(),
+  captions: z.boolean().optional(),
   music: musicSchema.nullable().optional(),
 });
 
@@ -63,7 +66,7 @@ router.post('/projects/:id/timelines', validate({ body: bodySchema }), asyncHand
   const transition = b.transition || 'fade';
   const { items } = await validateItems(req.params.id, b.items as RawItem[], transition);
   const music = b.music ? await resolveReelMusic(b.music) : undefined;
-  const t = await CreativeLabTimeline.create({ organizationId: await orgOf(req.params.id), projectId: req.params.id, createdBy: req.user!.userId, name: b.name, items, transition, music, origin: 'manual' });
+  const t = await CreativeLabTimeline.create({ organizationId: await orgOf(req.params.id), projectId: req.params.id, createdBy: req.user!.userId, name: b.name, items, transition, music, origin: 'manual', aspect: b.aspect || '9:16', endCard: b.endCard ?? true, captions: b.captions ?? true });
   sendSuccess(res, view(t, await clipMap(t.items)), 201);
 }));
 
@@ -75,7 +78,7 @@ router.get('/projects/:id/timelines/:timelineId', asyncHandler(async (req, res) 
 
 router.get('/projects/:id/timelines/:timelineId/edit-list', asyncHandler(async (req, res) => {
   const t = await load(req);
-  sendSuccess(res, { name: t.name, aspect: t.aspect, transition: t.transition, music: t.music ? { name: t.music.name, volume: t.music.volume, startSeconds: t.music.startSeconds } : null, items: t.items.map((i) => ({ clipId: String(i.clipId), inSec: i.inSec, outSec: i.outSec, caption: i.caption })) });
+  sendSuccess(res, { name: t.name, aspect: t.aspect, transition: t.transition, endCard: t.endCard, captions: t.captions, music: t.music ? { name: t.music.name, volume: t.music.volume, startSeconds: t.music.startSeconds } : null, items: t.items.map((i) => ({ clipId: String(i.clipId), inSec: i.inSec, outSec: i.outSec, caption: i.caption, framing: i.framing || 'smart' })) });
 }));
 
 router.put('/projects/:id/timelines/:timelineId', validate({ body: bodySchema }), asyncHandler(async (req, res) => {
@@ -87,6 +90,9 @@ router.put('/projects/:id/timelines/:timelineId', validate({ body: bodySchema })
   t.name = b.name;
   t.items = items as never;
   t.transition = transition;
+  if (b.aspect) t.aspect = b.aspect;
+  if (b.endCard !== undefined) t.endCard = b.endCard;
+  if (b.captions !== undefined) t.captions = b.captions;
   if (b.music !== undefined) t.music = b.music ? await resolveReelMusic(b.music) : undefined;
   // a changed list no longer matches the finished video
   if (t.status === 'DONE' || t.status === 'FAILED') { t.status = 'DRAFT'; t.stage = undefined; t.error = undefined; }
@@ -110,7 +116,7 @@ router.post('/projects/:id/timelines/:timelineId/restore', asyncHandler(async (r
 
 // ── storyboards ───────────────────────────────────────────────────────────────────────
 
-const autoSchema = z.object({ targetSeconds: z.number().min(6).max(90).default(30), name: z.string().trim().max(120).optional(), categories: z.array(z.string()).optional() });
+const autoSchema = z.object({ targetSeconds: z.number().min(6).max(90).default(30), name: z.string().trim().max(120).optional(), aspect: z.enum(['9:16', '16:9']).optional() });
 
 /** Free: arranges the property's clips in story order. No AI. */
 router.post('/projects/:id/timelines/auto', validate({ body: autoSchema }), asyncHandler(async (req, res) => {
@@ -121,13 +127,13 @@ router.post('/projects/:id/timelines/auto', validate({ body: autoSchema }), asyn
   const { items } = await validateItems(req.params.id, raw, 'fade');
   const t = await CreativeLabTimeline.create({
     organizationId: await orgOf(req.params.id), projectId: req.params.id, createdBy: req.user!.userId,
-    name: b.name || `Auto storyboard ${new Date().toISOString().slice(0, 10)}`, items, origin: 'auto',
+    name: b.name || `Auto storyboard ${new Date().toISOString().slice(0, 10)}`, items, origin: 'auto', aspect: b.aspect || '9:16',
     notes: ['Arranged automatically in story order (outside, rooms, extras). No AI was used.'],
   });
   sendSuccess(res, view(t, await clipMap(t.items)), 201);
 }));
 
-const aiSchema = z.object({ targetSeconds: z.number().min(6).max(90).default(30), name: z.string().trim().max(120).optional(), approve: z.boolean().optional() });
+const aiSchema = z.object({ targetSeconds: z.number().min(6).max(90).default(30), name: z.string().trim().max(120).optional(), approve: z.boolean().optional(), aspect: z.enum(['9:16', '16:9']).optional() });
 
 router.get('/projects/:id/timelines/ai/estimate', asyncHandler(async (req, res) => {
   const clips = await CreativeLabClip.find({ projectId: req.params.id, status: 'READY', archived: { $ne: true } });
@@ -163,7 +169,7 @@ router.post('/projects/:id/timelines/ai', validate({ body: aiSchema }), asyncHan
   const { items } = await validateItems(req.params.id, raw, 'fade');
   const t = await CreativeLabTimeline.create({
     organizationId: await orgOf(req.params.id), projectId: req.params.id, createdBy: req.user!.userId,
-    name: b.name || `${origin === 'ai' ? 'AI' : 'Auto'} storyboard ${new Date().toISOString().slice(0, 10)}`, items, origin, notes,
+    name: b.name || `${origin === 'ai' ? 'AI' : 'Auto'} storyboard ${new Date().toISOString().slice(0, 10)}`, items, origin, notes, aspect: b.aspect || '9:16',
   });
   sendSuccess(res, view(t, await clipMap(t.items)), 201);
 }));

@@ -6,7 +6,7 @@ import mongoose, { Schema, Document, Types } from 'mongoose';
 import { AppError } from '../../../utils/AppError.js';
 import { env } from '../../../config/env.js';
 import { logger } from '../../../config/logger.js';
-import { probeVideoDetails, runFfmpeg } from '../../../utils/ffmpeg.js';
+import { escapeFilterPath, probeVideoDetails, runFfmpeg } from '../../../utils/ffmpeg.js';
 import { defaultStorage } from '../../../storage/localStorage.adapter.js';
 import { getAIProvider } from '../../ai/providers/index.js';
 import { getTodayGeminiUsage } from '../../videolab/cacheModel.js';
@@ -14,7 +14,12 @@ import { musicTrimArgs } from '../../videolab/ffmpegRenderer.js';
 import { CREATIVE_LAB_DB } from '../model.js';
 import { tenantFolder } from '../tenantGuard.js';
 import { reelAudioGraph, type ReelMusic } from '../studio/music.js';
+import { BrandProfile } from '../../../models/BrandProfile.js';
+import { Organization } from '../../../models/Organization.js';
+import { CreativeLabProject } from '../model.js';
+import { factSet } from '../studio/synth.js';
 import { CreativeLabClip, type ClipCategory, type ICreativeLabClip } from './model.js';
+import { buildCaptionAss, cardAssEvents, coverFilter, designSize, fitGraph, renderEndCard, smartFocus, type Aspect, type CardText, type Framing } from './framing.js';
 import { priceOf } from './analysis.js';
 
 /**
@@ -26,7 +31,7 @@ import { priceOf } from './analysis.js';
 
 const labDb = mongoose.connection.useDb(CREATIVE_LAB_DB, { useCache: true });
 
-export const TIMELINE_ASPECTS = ['9:16'] as const;
+export const TIMELINE_ASPECTS = ['9:16', '16:9'] as const;
 export const MAX_ITEMS = 30;
 export const MIN_ITEM_SECONDS = 1;
 export const MAX_TOTAL_SECONDS = 90;
@@ -41,8 +46,9 @@ export interface TimelineItem {
   /** seconds inside the clip */
   inSec: number;
   outSec: number;
-  /** Phase 4 */
   caption?: string;
+  /** smart = crop where the detail is, center = middle, fit = whole picture over a blurred copy */
+  framing?: 'smart' | 'center' | 'fit';
 }
 export type TimelineStatus = 'DRAFT' | 'QUEUED' | 'RENDERING' | 'DONE' | 'FAILED';
 
@@ -55,6 +61,9 @@ export interface ICreativeLabTimeline extends Document {
   origin: 'manual' | 'auto' | 'ai';
   items: TimelineItem[];
   transition: 'fade' | 'cut';
+  /** closing card with the property's own details */
+  endCard: boolean;
+  captions: boolean;
   music?: ReelMusic;
   notes: string[];
   status: TimelineStatus;
@@ -76,8 +85,10 @@ const timelineSchema = new Schema<ICreativeLabTimeline>(
     name: { type: String, required: true, maxlength: 120 },
     aspect: { type: String, enum: TIMELINE_ASPECTS, default: '9:16' },
     origin: { type: String, enum: ['manual', 'auto', 'ai'], default: 'manual' },
-    items: [{ _id: false, clipId: { type: Schema.Types.ObjectId, required: true }, inSec: Number, outSec: Number, caption: String }],
+    items: [{ _id: false, clipId: { type: Schema.Types.ObjectId, required: true }, inSec: Number, outSec: Number, caption: String, framing: { type: String, enum: ['smart', 'center', 'fit'] } }],
     transition: { type: String, enum: ['fade', 'cut'], default: 'fade' },
+    endCard: { type: Boolean, default: true },
+    captions: { type: Boolean, default: true },
     music: { type: Schema.Types.Mixed },
     notes: { type: [String], default: [] },
     status: { type: String, enum: ['DRAFT', 'QUEUED', 'RENDERING', 'DONE', 'FAILED'], default: 'DRAFT' },
@@ -104,7 +115,7 @@ export function totalSeconds(items: Array<Pick<TimelineItem, 'inSec' | 'outSec'>
   return round(sum - (transition === 'fade' ? Math.max(0, items.length - 1) * FADE : 0));
 }
 
-export interface RawItem { clipId: string; inSec?: number; outSec?: number; caption?: string }
+export interface RawItem { clipId: string; inSec?: number; outSec?: number; caption?: string; framing?: 'smart' | 'center' | 'fit' }
 
 /**
  * Checks an edit list against the library. Every clip must belong to THIS property, be cut (READY) and not archived;
@@ -128,7 +139,7 @@ export async function validateItems(projectId: string | Types.ObjectId, raw: Raw
       throw AppError.badRequest(`The part chosen for "${c.name}" is outside the clip (it is ${c.duration.toFixed(1)} s long).`, 'TIMELINE_BAD_RANGE', { index: k });
     }
     if (outSec - inSec < MIN_ITEM_SECONDS) throw AppError.badRequest(`Use at least ${MIN_ITEM_SECONDS} second of "${c.name}".`, 'TIMELINE_BAD_RANGE', { index: k });
-    return { clipId: c._id as Types.ObjectId, inSec: round(inSec), outSec: round(Math.min(outSec, c.duration)), caption: r.caption ? String(r.caption).slice(0, 220) : undefined };
+    return { clipId: c._id as Types.ObjectId, inSec: round(inSec), outSec: round(Math.min(outSec, c.duration)), caption: r.caption ? String(r.caption).slice(0, 220) : undefined, framing: r.framing };
   });
   const total = totalSeconds(items, transition);
   if (total > MAX_TOTAL_SECONDS) throw AppError.badRequest(`The video would be ${total.toFixed(0)} s. The longest allowed is ${MAX_TOTAL_SECONDS} s.`, 'TIMELINE_TOO_LONG');
@@ -222,30 +233,64 @@ export async function aiArrange(clips: ICreativeLabClip[], targetSeconds: number
   return { raw, ...parseStoryboard(raw, clips) };
 }
 
-// ── render: 9:16, ffmpeg only ───────────────────────────────────────────────────────────
+// ── render: 9:16 or 16:9, ffmpeg only ───────────────────────────────────────────────────
 
 const OUT_FPS = 30;
+export const END_CARD_SECONDS = 3.5;
 
-/** ffmpeg graph: every clip is cropped to fill the 9:16 frame, then joined with soft fades. Pure, so tests can check it. */
-export function buildVideoGraph(items: Array<{ inSec: number; outSec: number }>, o: { width: number; height: number; transition: 'fade' | 'cut' }): { graph: string[]; label: string; total: number } {
+/** Pixel size of the video. Tests may shrink it; the shape stays the same. */
+export function outputSize(aspect: Aspect) {
+  if (sizeOverride) return aspect === '9:16' ? { ...sizeOverride } : { width: sizeOverride.height, height: sizeOverride.width };
+  return designSize(aspect);
+}
+
+export interface GraphItem {
+  inSec: number;
+  outSec: number;
+  srcW?: number;
+  srcH?: number;
+  framing?: Framing;
+  /** 0 to 1, from smartFocus */
+  focusX?: number;
+  /** the closing card: a still picture shown for outSec seconds */
+  card?: boolean;
+}
+
+/** ffmpeg graph: every clip is framed to fill (or fit) the frame, then joined with soft fades. Pure, so tests can check it. */
+export function buildVideoGraph(items: GraphItem[], o: { width: number; height: number; transition: 'fade' | 'cut' }): { graph: string[]; label: string; total: number; starts: number[] } {
   const graph: string[] = [];
+  const { width: W, height: H } = o;
   items.forEach((it, i) => {
-    graph.push(`[${i}:v]trim=start=${it.inSec.toFixed(3)}:end=${it.outSec.toFixed(3)},setpts=PTS-STARTPTS,scale=${o.width}:${o.height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${o.width}:${o.height},setsar=1,fps=${OUT_FPS},format=yuv420p[v${i}]`);
+    const tail = `setsar=1,fps=${OUT_FPS},format=yuv420p`;
+    if (it.card) {
+      graph.push(`[${i}:v]scale=${W}:${H},trim=duration=${it.outSec.toFixed(3)},setpts=PTS-STARTPTS,${tail}[v${i}]`);
+      return;
+    }
+    const cut = `[${i}:v]trim=start=${it.inSec.toFixed(3)}:end=${it.outSec.toFixed(3)},setpts=PTS-STARTPTS`;
+    if (it.framing === 'fit') {
+      graph.push(`${cut}[f${i}]`, ...fitGraph(`f${i}`, `g${i}`, W, H), `[g${i}]${tail}[v${i}]`);
+    } else {
+      graph.push(`${cut},${coverFilter({ srcW: it.srcW, srcH: it.srcH, W, H, framing: it.framing || 'smart', focusX: it.focusX })},${tail}[v${i}]`);
+    }
   });
-  if (items.length === 1) return { graph, label: 'v0', total: itemSeconds(items[0]) };
+  const len = (i: GraphItem) => itemSeconds(i);
+  const starts: number[] = [];
+  let acc = 0;
+  items.forEach((it, i) => { starts.push(round(acc)); acc += len(it) - (o.transition === 'fade' && i < items.length - 1 ? FADE : 0); });
+  if (items.length === 1) return { graph, label: 'v0', total: len(items[0]), starts };
   if (o.transition === 'cut') {
     graph.push(`${items.map((_, i) => `[v${i}]`).join('')}concat=n=${items.length}:v=1:a=0[vout]`);
-    return { graph, label: 'vout', total: totalSeconds(items, 'cut') };
+    return { graph, label: 'vout', total: totalSeconds(items, 'cut'), starts };
   }
   let last = 'v0';
-  let acc = itemSeconds(items[0]);
+  let run = len(items[0]);
   for (let i = 1; i < items.length; i++) {
     const out = i === items.length - 1 ? 'vout' : `x${i}`;
-    graph.push(`[${last}][v${i}]xfade=transition=fade:duration=${FADE}:offset=${(acc - FADE).toFixed(3)}[${out}]`);
-    acc += itemSeconds(items[i]) - FADE;
+    graph.push(`[${last}][v${i}]xfade=transition=fade:duration=${FADE}:offset=${(run - FADE).toFixed(3)}[${out}]`);
+    run += len(items[i]) - FADE;
     last = out;
   }
-  return { graph, label: 'vout', total: round(acc) };
+  return { graph, label: 'vout', total: round(run), starts };
 }
 
 let chain: Promise<void> = Promise.resolve();
@@ -256,10 +301,12 @@ export async function requestRender(timeline: ICreativeLabTimeline) {
   if (await CreativeLabTimeline.exists({ projectId: timeline.projectId, status: { $in: ['QUEUED', 'RENDERING'] } })) {
     throw AppError.conflict('Another video of this property is being made. Wait for it to finish.', 'RENDER_BUSY');
   }
-  await validateItems(timeline.projectId, timeline.items.map((i) => ({ clipId: String(i.clipId), inSec: i.inSec, outSec: i.outSec })), timeline.transition);
+  await validateItems(timeline.projectId, timeline.items.map(toRaw), timeline.transition);
   await CreativeLabTimeline.updateOne({ _id: timeline._id }, { $set: { status: 'QUEUED', stage: 'Waiting', progress: 0, steps: [] }, $unset: { error: 1 } });
   chain = chain.then(() => render(String(timeline._id))).catch(() => undefined);
 }
+
+const toRaw = (i: TimelineItem): RawItem => ({ clipId: String(i.clipId), inSec: i.inSec, outSec: i.outSec, caption: i.caption, framing: i.framing });
 
 async function render(id: string) {
   const doc = await CreativeLabTimeline.findById(id);
@@ -277,16 +324,74 @@ async function render(id: string) {
     await fsp.mkdir(work, { recursive: true });
     let t = Date.now();
     // checked again now: a clip may have been archived or cut again since the list was saved
-    const { items, clips } = await validateItems(doc.projectId, doc.items.map((i) => ({ clipId: String(i.clipId), inSec: i.inSec, outSec: i.outSec })), doc.transition);
+    const { items, clips } = await validateItems(doc.projectId, doc.items.map(toRaw), doc.transition);
     await log('Checked the clips', t, 5);
 
-    const W = sizeOverride?.width ?? 1080;
-    const H = sizeOverride?.height ?? 1920;
+    const aspect = doc.aspect as Aspect;
+    const { width: W, height: H } = outputSize(aspect);
+    const notes: string[] = [];
     const inputs: string[] = [];
-    for (const it of items) inputs.push('-i', await defaultStorage.ensureLocal(clips.get(String(it.clipId))!.key!));
-    const { graph, label, total } = buildVideoGraph(items, { width: W, height: H, transition: doc.transition });
+    const gItems: GraphItem[] = [];
+    t = Date.now();
+    for (const [k, it] of items.entries()) {
+      const c = clips.get(String(it.clipId))!;
+      const file = await defaultStorage.ensureLocal(c.key!);
+      inputs.push('-i', file);
+      const framing = (it.framing || 'smart') as Framing;
+      let focusX: number | undefined;
+      if (framing === 'smart' && c.width && c.height) focusX = await smartFocus(file, it.inSec, it.outSec, c.width, c.height, W, H, work).catch(() => 0.5);
+      gItems.push({ inSec: it.inSec, outSec: it.outSec, srcW: c.width, srcH: c.height, framing, focusX });
+      if (framing === 'fit') notes.push(`Clip ${k + 1} is shown whole over a blurred copy of itself.`);
+    }
+    await log('Chose how to frame each clip', t, 15);
 
-    let n = items.length;
+    // closing card: only what the property's own details say
+    let cardInput: GraphItem | undefined;
+    let cardTexts: CardText[] = [];
+    if (doc.endCard) {
+      t = Date.now();
+      const project = await CreativeLabProject.findById(doc.projectId);
+      const plain = (project?.toObject() || {}) as { brief?: Record<string, unknown>; brand?: { logoKey?: string }; name?: string };
+      const facts = factSet(plain);
+      const orgId = doc.organizationId;
+      const brand = orgId ? await BrandProfile.findOne({ organizationId: orgId }).select('accentColor').lean() : null;
+      const company = orgId ? (await Organization.findById(orgId).select('name').lean())?.name : undefined;
+      const accent = /^#[0-9a-f]{6}$/i.test(brand?.accentColor || '') ? brand!.accentColor! : '#E0B44D';
+      const logoFile = plain.brand?.logoKey ? await defaultStorage.ensureLocal(plain.brand.logoKey).catch(() => undefined) : undefined;
+      const card = path.join(work, 'endcard.png');
+      cardTexts = await renderEndCard(
+        {
+          aspect, width: W, height: H, accent, logoFile,
+          title: facts.name || plain.name || doc.name,
+          developer: facts.developer || company,
+          contact: facts.contact,
+          rera: facts.rera,
+          notes: ['Real property footage', ...(doc.music?.credit ? [doc.music.credit] : [])],
+        },
+        card
+      );
+      inputs.push('-loop', '1', '-framerate', String(OUT_FPS), '-t', String(END_CARD_SECONDS), '-i', card);
+      cardInput = { inSec: 0, outSec: END_CARD_SECONDS, card: true };
+      gItems.push(cardInput);
+      await log('Made the closing card', t, 25);
+    }
+
+    const { graph, label, total, starts } = buildVideoGraph(gItems, { width: W, height: H, transition: doc.transition });
+    let n = gItems.length;
+    let finalLabel = label;
+
+    // captions: above the bottom UI zone, one per clip, not on the closing card
+    const lines = items.map((it, i) => ({ text: it.caption || '', start: starts[i] + 0.3, end: starts[i] + itemSeconds(it) - (i < gItems.length - 1 && doc.transition === 'fade' ? FADE : 0) - 0.2 })).filter((l) => l.text.trim());
+    const showCaptions = doc.captions && lines.length > 0;
+    const cardEvents = cardInput ? cardAssEvents(cardTexts, { width: W, start: starts.at(-1)! + 0.2, end: total }) : [];
+    if (showCaptions || cardEvents.length) {
+      const ass = path.join(work, 'captions.ass');
+      await fsp.writeFile(ass, buildCaptionAss({ aspect, width: W, height: H, lines: showCaptions ? lines : [], extra: cardEvents }), 'utf8');
+      graph.push(`[${label}]ass=filename='${escapeFilterPath(ass)}':fontsdir='${escapeFilterPath(path.resolve(process.cwd(), 'assets', 'fonts'))}'[vcap]`);
+      finalLabel = 'vcap';
+      if (showCaptions) notes.push(`${lines.length} caption${lines.length === 1 ? '' : 's'} added.`);
+    }
+
     const audio: string[] = [];
     let map = ['-an'];
     if (doc.music?.key) {
@@ -296,7 +401,7 @@ async function render(id: string) {
       inputs.push('-stream_loop', '-1', '-i', trimmed);
       audio.push(...reelAudioGraph({ musicInput: n++, volume: doc.music.volume, total }));
       map = ['-map', '[a]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'];
-      await log('Prepared the music', t, 15);
+      await log('Prepared the music', t, 35);
     }
 
     t = Date.now();
@@ -304,7 +409,7 @@ async function render(id: string) {
     outAbs = defaultStorage.getAbsolutePath(key);
     await fsp.mkdir(path.dirname(outAbs), { recursive: true });
     await runFfmpeg(
-      ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', [...graph, ...audio].join(';'), '-map', `[${label}]`, ...map,
+      ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', [...graph, ...audio].join(';'), '-map', `[${finalLabel}]`, ...map,
         '-t', total.toFixed(3), '-r', String(OUT_FPS), '-c:v', 'libx264', '-profile:v', 'high', '-crf', '17', '-preset', 'medium', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', outAbs],
       20 * 60 * 1000
     );
@@ -316,7 +421,13 @@ async function render(id: string) {
     if (d.width !== W || d.height !== H) throw new Error(`The video is ${d.width}×${d.height} but ${W}×${H} was expected.`);
     await defaultStorage.persist(key);
     doc.output = { key, url: defaultStorage.getUrl(key), sizeBytes: (await fsp.stat(outAbs)).size, durationSeconds: round(d.durationSeconds), width: d.width, height: d.height, fps: d.fps };
-    doc.notes = [...(doc.music ? [`Music: ${doc.music.name}.${doc.music.credit ? ` ${doc.music.credit}` : ''}`] : ['No music.']), 'The sound of the clips is not used.'];
+    doc.notes = [
+      ...(doc.notes || []).filter((x) => /^(Arranged|The AI|The free)/.test(x)),
+      ...notes,
+      ...(doc.endCard ? ['A closing card with the property details was added.'] : []),
+      ...(doc.music ? [`Music: ${doc.music.name}.${doc.music.credit ? ` ${doc.music.credit}` : ''}`] : ['No music.']),
+      'The sound of the clips is not used.',
+    ];
     await log('Checked and saved', t, 100);
     doc.status = 'DONE';
     doc.stage = 'Done';
