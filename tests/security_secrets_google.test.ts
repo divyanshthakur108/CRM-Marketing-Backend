@@ -114,3 +114,23 @@ describe('POST /auth/google', () => {
     await expect(authService.googleLogin({ idToken: 'ok' }, undefined, async () => ({ email: 'gone@example.com' }))).rejects.toMatchObject({ code: 'ACCOUNT_DISABLED' });
   });
 });
+
+describe('login secret fallback', () => {
+  it('is random in development, never the public default, and different each time', async () => {
+    const { loginSecretFallback } = await import('../src/config/secretGuard.js');
+    const a = loginSecretFallback('JWT_SECRET', 'development');
+    const b = loginSecretFallback('JWT_SECRET', 'development');
+    expect(a.random).toBe(true);
+    expect(a.value).not.toBe(INSECURE_DEFAULTS.JWT_SECRET);
+    expect(a.value).not.toBe(b.value);
+    expect(a.value.length).toBeGreaterThanOrEqual(64);
+  });
+
+  it('stays the public default outside development, so production still refuses to start', async () => {
+    const { loginSecretFallback } = await import('../src/config/secretGuard.js');
+    const prod = loginSecretFallback('JWT_REFRESH_SECRET', 'production');
+    expect(prod).toEqual({ value: INSECURE_DEFAULTS.JWT_REFRESH_SECRET, random: false });
+    expect(() => assertSecretsSafe('production', { ...strong, JWT_REFRESH_SECRET: prod.value })).toThrow(/JWT_REFRESH_SECRET/);
+    expect(loginSecretFallback('JWT_SECRET', 'test').random).toBe(false);
+  });
+});

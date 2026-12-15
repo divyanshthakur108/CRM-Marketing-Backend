@@ -2,7 +2,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { z } from 'zod';
-import { INSECURE_DEFAULTS, assertSecretsSafe } from './secretGuard.js';
+import { INSECURE_DEFAULTS, assertSecretsSafe, loginSecretFallback } from './secretGuard.js';
 
 // Ensure environment variables are loaded
 const candidateEnvPaths = [
@@ -106,6 +106,8 @@ const envSchema = z.object({
 });
 
 const parseEnv = () => {
+  const accessFallback = loginSecretFallback('JWT_SECRET', process.env.NODE_ENV);
+  const refreshFallback = loginSecretFallback('JWT_REFRESH_SECRET', process.env.NODE_ENV);
   const result = envSchema.safeParse({
     PORT: process.env.PORT,
     NODE_ENV: process.env.NODE_ENV,
@@ -154,9 +156,8 @@ const parseEnv = () => {
     GENERATION_LEAD_DAYS: process.env.GENERATION_LEAD_DAYS ? parseInt(process.env.GENERATION_LEAD_DAYS, 10) : 7,
     META_ADAPTER: (process.env.META_ADAPTER as 'mock' | 'meta') || 'mock',
     ENCRYPTION_KEY: process.env.ENCRYPTION_KEY || INSECURE_DEFAULTS.ENCRYPTION_KEY,
-    JWT_SECRET: process.env.JWT_SECRET || INSECURE_DEFAULTS.JWT_SECRET,
-    JWT_REFRESH_SECRET:
-      process.env.JWT_REFRESH_SECRET || INSECURE_DEFAULTS.JWT_REFRESH_SECRET,
+    JWT_SECRET: process.env.JWT_SECRET || accessFallback.value,
+    JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || refreshFallback.value,
     JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '15m',
     JWT_REFRESH_EXPIRES_IN: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
     ADMIN_EMAIL: process.env.ADMIN_EMAIL || 'admin@realcrm.in',
@@ -198,6 +199,10 @@ const parseEnv = () => {
   });
   if (insecure.length > 0 && result.data.NODE_ENV === 'development') {
     console.warn(`⚠️  Insecure secrets in use (development only): ${insecure.join('; ')}. Production will refuse to start with these.`);
+  }
+
+  if (result.data.NODE_ENV === 'development' && ((!process.env.JWT_SECRET && accessFallback.random) || (!process.env.JWT_REFRESH_SECRET && refreshFallback.random))) {
+    console.warn('⚠️  JWT_SECRET or JWT_REFRESH_SECRET is not set: using a random one for this run, so everyone is signed out when the server restarts. Set both in .env (for example: openssl rand -hex 48).');
   }
 
   return result.data;
