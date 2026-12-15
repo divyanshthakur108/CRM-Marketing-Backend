@@ -33,6 +33,7 @@ import videoLabRouter from './modules/videolab/routes.js';
 import onboardingRouter from './modules/onboarding/routes.js';
 import notificationsRouter from './modules/notifications/routes.js';
 import path from 'path';
+import { storageAuth } from './middleware/storageAuth.js';
 import { defaultStorage } from './storage/localStorage.adapter.js';
 
 export const createApp = (): Express => {
@@ -86,11 +87,21 @@ export const createApp = (): Express => {
   app.use(cookieParser());
 
   // 6. JSON Body Limit (10mb)
-  app.use(express.json({ limit: '10mb' }));
+  // Keep the exact bytes of the body so webhook HMAC signatures can be verified against them.
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // 6. Static File Storage
   // Files saved by this machine are served from disk; anything else redirects to Cloudinary.
+  // Tenant files require a signed-in member of the owning organization (see storageAuth).
+  app.use('/storage', storageAuth);
   app.use('/storage', express.static(path.resolve(process.cwd(), 'storage')));
   if (defaultStorage.isCloudinary) {
     app.get('/storage/*', (req, res) => {

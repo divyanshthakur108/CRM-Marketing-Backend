@@ -7,6 +7,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AccessTokenPayload;
+      rawBody?: Buffer;
     }
   }
 }
@@ -24,8 +25,6 @@ export const authenticate = (
 
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1];
-  } else if (req.query?.token && typeof req.query.token === 'string') {
-    token = req.query.token;
   } else if (req.cookies?.accessToken) {
     token = req.cookies.accessToken;
   }

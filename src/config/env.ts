@@ -64,6 +64,10 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().default(''),
   CLOUDINARY_API_SECRET: z.string().default(''),
   CLOUDINARY_FOLDER: z.string().default('realcrm'),
+  GOOGLE_CLIENT_ID: z.string().default(''),
+  META_WEBHOOK_VERIFY_TOKEN: z.string().default(''),
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN: z.string().default(''),
+  STORAGE_REQUIRE_AUTH: z.enum(['true', 'false']).default('true'),
 });
 
 const parseEnv = () => {
@@ -112,6 +116,10 @@ const parseEnv = () => {
     CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || '',
     CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || '',
     CLOUDINARY_FOLDER: process.env.CLOUDINARY_FOLDER || 'realcrm',
+    GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || '',
+    META_WEBHOOK_VERIFY_TOKEN: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '',
+    STORAGE_REQUIRE_AUTH: process.env.STORAGE_REQUIRE_AUTH === 'false' ? 'false' : 'true',
   });
 
   if (!result.success) {
@@ -122,7 +130,48 @@ const parseEnv = () => {
     process.exit(1);
   }
 
+  assertProductionSecrets(result.data);
   return result.data;
+};
+
+/** Publicly known fallback values that must never be used in production. */
+const INSECURE_DEFAULTS = new Set([
+  'realcrm_secure_token_encryption_key_32_bytes_len_2026',
+  'realcrm_enterprise_jwt_access_secret_key_2026_xyz',
+  'realcrm_enterprise_jwt_refresh_secret_key_2026_abc',
+  'AdminPassword123!',
+  'your_jwt_access_secret_key_here',
+  'your_jwt_refresh_secret_key_here',
+]);
+
+/**
+ * In production the server refuses to start when a secret is missing, still set to one of the
+ * built-in/example values, or too short. Development and test keep their convenient defaults.
+ */
+const assertProductionSecrets = (cfg: z.infer<typeof envSchema>): void => {
+  if (cfg.NODE_ENV !== 'production') return;
+
+  const problems: string[] = [];
+  const secrets: Array<[string, string, number]> = [
+    ['JWT_SECRET', cfg.JWT_SECRET, 32],
+    ['JWT_REFRESH_SECRET', cfg.JWT_REFRESH_SECRET, 32],
+    ['ENCRYPTION_KEY', cfg.ENCRYPTION_KEY, 32],
+    ['ADMIN_PASSWORD', cfg.ADMIN_PASSWORD, 12],
+  ];
+  for (const [name, value, minLen] of secrets) {
+    if (!process.env[name]) problems.push(`${name} must be set explicitly in production`);
+    else if (INSECURE_DEFAULTS.has(value)) problems.push(`${name} is set to a known default/example value`);
+    else if (value.length < minLen) problems.push(`${name} must be at least ${minLen} characters`);
+  }
+  if (cfg.JWT_SECRET === cfg.JWT_REFRESH_SECRET) {
+    problems.push('JWT_SECRET and JWT_REFRESH_SECRET must be different');
+  }
+
+  if (problems.length > 0) {
+    console.error('❌ Refusing to start in production with insecure configuration:');
+    problems.forEach((p) => console.error(` - ${p}`));
+    process.exit(1);
+  }
 };
 
 export const maskSecret = (secret?: string | null): string => {

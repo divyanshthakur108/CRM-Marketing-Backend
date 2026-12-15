@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
+import { verifyGoogleIdToken } from '../../utils/googleAuth.js';
 import { Types } from 'mongoose';
 import {
   SignupInput,
@@ -229,11 +230,16 @@ export class AuthService {
   }
 
   /**
-   * Google OAuth session handler (production OAuth or simulated workflow)
+   * Google OAuth session handler. Requires a Google ID token verified server-side.
    */
   public async googleLogin(input: GoogleLoginInput, deviceInfo?: string): Promise<AuthResponse> {
-    const email = (input.email || 'google.user@realcrm.in').toLowerCase();
-    const fullName = input.name || 'Google Workspace User';
+    if (!input.idToken) {
+      throw AppError.badRequest('Google credential (idToken) is required', 'GOOGLE_TOKEN_REQUIRED');
+    }
+    // Identity comes ONLY from the verified token, never from client-supplied email/name.
+    const identity = await verifyGoogleIdToken(input.idToken);
+    const email = identity.email;
+    const fullName = identity.name;
 
     let user = await User.findOne({ email });
     let organization: IOrganization | null = null;
