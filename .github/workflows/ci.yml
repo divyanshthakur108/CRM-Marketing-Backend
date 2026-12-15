@@ -23,6 +23,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Several tests render real video/clips (the AI test fake writes a clip with ffmpeg)
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci
       - name: Typecheck
         run: npx tsc --noEmit
