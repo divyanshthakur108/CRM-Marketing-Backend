@@ -273,10 +273,56 @@ async function bootstrap() {
     },
   });
 
-  // Start Express HTTP Server
+  // 13. A second, separate client for data-isolation checks (only when AUDIT_SECOND_CLIENT=1,
+  // so the standard end-to-end tests keep seeing exactly one client)
+  if (process.env.AUDIT_SECOND_CLIENT === '1') {
+    const orgB = await Organization.create({
+      name: 'Beacon Heights Developers',
+      slug: 'beacon-heights',
+      status: 'ACTIVE',
+      settings: { currency: 'INR', defaultTimezone: 'Asia/Kolkata' },
+      onboarding: { status: 'completed', currentStep: 4, data: {} },
+    });
+    const ownerB = await User.create({
+      email: 'owner@beacon-heights.in',
+      passwordHash,
+      fullName: 'Meera Kapoor',
+      isPlatformAdmin: false,
+      status: 'active',
+    });
+    await Membership.create({ userId: ownerB._id, organizationId: orgB._id, role: 'org_owner', status: 'ACTIVE' });
+    const projectB = await Project.create({
+      organizationId: orgB._id,
+      name: 'Lakeview Residency',
+      slug: 'lakeview-residency',
+      status: 'ACTIVE',
+      category: 'RESIDENTIAL',
+      subtype: 'Apartments',
+      location: { address: 'Lake Road', city: 'Chandigarh', state: 'Chandigarh', pincode: '160001' },
+      priceRange: { min: 9000000, max: 15000000, display: '₹ 90 L - ₹ 1.5 Cr' },
+      reraNumber: 'RERA-TEST-B-0001',
+    });
+    await Lead.create({
+      organizationId: orgB._id,
+      dedupeKey: 'phone:+919800000002',
+      name: 'Beacon Test Lead',
+      phone: '+91 98000 00002',
+      email: 'lead-b@example.test',
+      projectId: projectB._id,
+      projectName: projectB.name,
+      stage: 'New',
+      source: 'META_AD',
+      consentGiven: true,
+      consentTimestamp: new Date(),
+      consentSource: 'test',
+    });
+    logger.info('Second client (Beacon Heights Developers) seeded for isolation checks.');
+  }
+
+  // Start Express HTTP Server (this computer only)
   const app = createApp();
   const port = process.env.PORT || 5000;
-  app.listen(port, () => {
+  app.listen(Number(port), '127.0.0.1', () => {
     logger.info(`E2E Backend running on port ${port} with connected in-memory MongoDB.`);
   });
 }

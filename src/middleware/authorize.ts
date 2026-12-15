@@ -2,6 +2,14 @@ import { Request, Response, NextFunction } from 'express';
 import { Permission, hasPermission } from '../config/permissions.js';
 import { AppError } from '../utils/AppError.js';
 
+/** Only platform administrators may pass. Checked before any input is read, so others get 403 and learn nothing else. */
+export const requirePlatformAdmin = (req: Request, _res: Response, next: NextFunction): void => {
+  if (!req.user?.isPlatformAdmin) {
+    throw AppError.forbidden('Platform administrator privileges required', 'PLATFORM_ADMIN_REQUIRED');
+  }
+  next();
+};
+
 /**
  * Middleware factory that enforces role-based permissions from the permission matrix
  */

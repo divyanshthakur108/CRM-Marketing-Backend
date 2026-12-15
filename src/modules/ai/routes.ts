@@ -10,7 +10,7 @@ import {
 import { validate } from '../../middleware/validate.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { resolveTenant } from '../../middleware/resolveTenant.js';
-import { authorize } from '../../middleware/authorize.js';
+import { authorize, requirePlatformAdmin } from '../../middleware/authorize.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 
 const router = Router();
@@ -191,7 +191,8 @@ router.patch(
 router.post(
   '/scheduler/trigger',
   authenticate,
-  resolveTenant,
+  // runs for every client at once, so only a platform administrator may start it
+  requirePlatformAdmin,
   asyncHandler((req: Request, res: Response) => aiController.triggerScheduler(req, res))
 );
 
