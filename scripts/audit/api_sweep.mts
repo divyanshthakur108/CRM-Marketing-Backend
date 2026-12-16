@@ -128,8 +128,25 @@ for (const c of ['media']) for (const id of idsA[c] ?? []) {
     add(`no login  GET /api/v1/media/:id/${sub}`, res.status === 401, `status ${res.status}`);
   }
 }
-const st = await fetch(BASE + '/storage/does-not-exist-audit.txt');
-add('static /storage is served without login (unknown file)', st.status === 404, `status ${st.status}`);
+// /storage: a file in client A's folder must need a login and must stay inside client A
+{
+  const fs = await import('fs');
+  const path = await import('path');
+  const orgOf = (t: string) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).organizationId as string;
+  const dir = path.resolve(process.cwd(), 'storage', `org_${orgOf(ownerA)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'audit-sweep.txt'), 'audit file');
+  const url = `${BASE}/storage/org_${orgOf(ownerA)}/audit-sweep.txt`;
+  const get = async (t?: string) => (await fetch(url, { headers: t ? { Authorization: `Bearer ${t}` } : {} })).status;
+  add('/storage client A file, no login', (await get()) === 401, 'expect 401');
+  add('/storage client A file, client A owner', (await get(ownerA)) === 200, 'expect 200');
+  add('/storage client A file, client A viewer', (await get(viewer)) === 200, 'expect 200');
+  add('/storage client A file, client B owner', (await get(ownerB)) === 403, 'expect 403');
+  add('/storage client A file, platform admin', (await get(admin)) === 200, 'expect 200');
+  add('/storage unknown file, no login', (await fetch(BASE + '/storage/does-not-exist-audit.txt')).status === 401, 'expect 401');
+  add('/storage path trick, no login', [400, 401, 404].includes((await fetch(BASE + '/storage/%2e%2e/.env')).status), 'expect refusal');
+  fs.rmSync(path.join(dir, 'audit-sweep.txt'));
+}
 
 // platform admin routes as a normal client owner
 // Creative Lab is open to client users on purpose (their own workspace, role checked), except the platform-only routes

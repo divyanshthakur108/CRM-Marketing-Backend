@@ -37,6 +37,7 @@ import teamRouter from './modules/team/routes.js';
 import followUpsRouter from './modules/followups/routes.js';
 import path from 'path';
 import { defaultStorage } from './storage/localStorage.adapter.js';
+import { storageAccess } from './middleware/storageAccess.js';
 
 export const createApp = (): Express => {
   const app = express();
@@ -102,9 +103,10 @@ export const createApp = (): Express => {
 
   // 6. Static File Storage
   // Files saved by this machine are served from disk; anything else redirects to Cloudinary.
-  app.use('/storage', express.static(path.resolve(process.cwd(), 'storage')));
+  // Reading a file needs a login (or a signed link); see middleware/storageAccess.ts
+  app.use('/storage', storageAccess, express.static(path.resolve(process.cwd(), 'storage')));
   if (defaultStorage.isCloudinary) {
-    app.get('/storage/*', (req, res) => {
+    app.get('/storage/*', storageAccess, (req, res) => {
       const key = decodeURIComponent(req.path.replace(/^\/+/, ''));
       try {
         res.redirect(302, defaultStorage.getUrl(key));
