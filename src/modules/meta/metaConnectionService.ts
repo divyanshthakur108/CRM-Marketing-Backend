@@ -1,6 +1,6 @@
 import { MetaConnection, IMetaConnection } from '../../models/MetaConnection.js';
 import { getMetaAdapter } from './adapters/index.js';
-import { encryptToken, decryptToken } from '../../utils/crypto.js';
+import { encryptToken, decryptTokenWithFallback } from '../../utils/crypto.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
@@ -103,7 +103,7 @@ export class MetaConnectionService {
     let tokenPreview = 'None';
     if (hasToken) {
       try {
-        const decrypted = decryptToken(conn.facebookPage.accessToken!);
+        const decrypted = decryptTokenWithFallback(conn.facebookPage.accessToken!);
         tokenPreview = `${decrypted.slice(0, 8)}...${decrypted.slice(-4)}`;
       } catch {
         tokenPreview = 'Encrypted (AES-256-GCM)';
@@ -168,7 +168,7 @@ export class MetaConnectionService {
         'Facebook Page is not connected. Connect Meta integration first.'
       );
     }
-    return decryptToken(conn.facebookPage.accessToken);
+    return decryptTokenWithFallback(conn.facebookPage.accessToken);
   }
 }
 

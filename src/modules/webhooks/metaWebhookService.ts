@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { Types } from 'mongoose';
 import { Lead, ILead, computeLeadDedupeKey, normalizePhone, normalizeEmail } from '../../models/Lead.js';
-import { decryptToken } from '../../utils/crypto.js';
+import { decryptTokenWithFallback } from '../../utils/crypto.js';
 import { LeadActivity } from '../../models/LeadActivity.js';
 import { MetaConnection, IMetaConnection } from '../../models/MetaConnection.js';
 import { logger } from '../../config/logger.js';
@@ -204,7 +204,7 @@ export class MetaWebhookService {
     }
 
     if (needsGraphFetch) {
-      const token = connection?.facebookPage.accessToken ? decryptToken(connection.facebookPage.accessToken) : '';
+      const token = connection?.facebookPage.accessToken ? decryptTokenWithFallback(connection.facebookPage.accessToken) : '';
       if (!token) {
         throw new AppError(502, 'LEAD_FETCH_FAILED', 'The page has no access token to read the lead from Meta');
       }

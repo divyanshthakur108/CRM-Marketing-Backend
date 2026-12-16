@@ -55,3 +55,18 @@ export function decryptToken(cipherText: string, key?: string): string {
 
   return decrypted.toString('utf8');
 }
+
+/**
+ * Reads a token with the current key, and while a key change is in progress also with the previous key
+ * (ENCRYPTION_KEY_PREVIOUS). This lets the key be rotated with no downtime: set the new key, keep the old one
+ * as PREVIOUS, run the rotation script, then remove PREVIOUS. Never logs keys or tokens.
+ */
+export function decryptTokenWithFallback(cipherText: string): string {
+  try {
+    return decryptToken(cipherText);
+  } catch (err) {
+    const previous = process.env.ENCRYPTION_KEY_PREVIOUS;
+    if (!previous) throw err;
+    return decryptToken(cipherText, previous);
+  }
+}
