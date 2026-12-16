@@ -573,8 +573,9 @@ describe('Showcase Poster Generator & Pipeline', () => {
       thumbBoxes: [],
     });
 
-    // Check title wrapping produced 2 <text> tags for the title lines
-    const titleMatches = fgSvg.match(/font-weight="800" fill="#0F172A"/g);
+    // Check title wrapping produced 2 <text> tags for the title lines.
+    // Title lines are the centred ones; the price uses the same bold dark style but is left-aligned, so it is not counted.
+    const titleMatches = fgSvg.match(/font-weight="800" fill="#0F172A" text-anchor="middle"/g);
     expect(titleMatches?.length).toBe(2);
 
     // Save sample 3 (Long name, missing RERA, illustrative)

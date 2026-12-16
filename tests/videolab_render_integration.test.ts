@@ -10,7 +10,11 @@ const TEST_OUT_DIR = path.resolve(process.cwd(), 'storage', 'scratch', 'phase1-r
 const SOURCE_CLIP_KEY = 'video-lab/assets/eeb3f88e-0035-4e27-8323-f684122ca1a7.mp4';
 const SOURCE_CLIP_PATH = path.resolve(process.cwd(), 'storage', SOURCE_CLIP_KEY);
 
-describe('Phase 1 - Actual FFmpeg Video Lab Caption Rendering Verification', () => {
+// These tests render a real sample video that lives in the (git-ignored) storage folder of the developer machine.
+// On a fresh checkout without that file they are skipped instead of failing.
+const HAS_SAMPLE_CLIP = fs.existsSync(SOURCE_CLIP_PATH);
+
+describe.skipIf(!HAS_SAMPLE_CLIP)('Phase 1 - Actual FFmpeg Video Lab Caption Rendering Verification', () => {
   beforeAll(async () => {
     await fsp.mkdir(TEST_OUT_DIR, { recursive: true });
     expect(fs.existsSync(SOURCE_CLIP_PATH)).toBe(true);

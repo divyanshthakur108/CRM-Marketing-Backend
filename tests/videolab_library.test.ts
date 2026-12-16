@@ -24,6 +24,10 @@ const TEST_OUT_DIR = path.resolve(process.cwd(), 'storage', 'scratch', 'library-
 const SOURCE_CLIP_KEY = 'video-lab/assets/eeb3f88e-0035-4e27-8323-f684122ca1a7.mp4';
 const PHOTO_KEY = 'video-lab/library/test-kitchen.jpg';
 
+// The two real-FFmpeg tests need a sample video from the (git-ignored) storage folder of the developer machine.
+// Without it they are skipped instead of failing.
+const HAS_SAMPLE_CLIP = fs.existsSync(path.resolve(process.cwd(), 'storage', SOURCE_CLIP_KEY));
+
 describe('Video Lab - Step 4b: Project Library as B-roll', () => {
   const itemsMap = new Map<string, any>();
   const shotsMap = new Map<string, any>();
@@ -77,7 +81,8 @@ describe('Video Lab - Step 4b: Project Library as B-roll', () => {
     const photoPath = path.resolve(process.cwd(), 'storage', PHOTO_KEY);
     if (!fs.existsSync(photoPath)) {
       // Create simple 1080x1920 jpeg if missing
-      await fsp.writeFile(photoPath, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+      const { default: sharp } = await import('sharp');
+      await sharp({ create: { width: 1080, height: 1920, channels: 3, background: '#8a7f6a' } }).jpeg().toFile(photoPath);
     }
   });
 
@@ -636,7 +641,7 @@ describe('Video Lab - Step 4b: Project Library as B-roll', () => {
     expect(overlays[0].style).toBe('CARD');
   });
 
-  it('renders a real video with a CARD photo overlay and Artist Impression tag using FFmpeg', async () => {
+  it.skipIf(!HAS_SAMPLE_CLIP)('renders a real video with a CARD photo overlay and Artist Impression tag using FFmpeg', async () => {
     expect(fs.existsSync(path.resolve(process.cwd(), 'storage', SOURCE_CLIP_KEY))).toBe(true);
 
     const workDir = path.join(TEST_OUT_DIR, 'work-card-photo');
@@ -720,7 +725,7 @@ describe('Video Lab - Step 4b: Project Library as B-roll', () => {
     expect(probe.durationSeconds).toBeGreaterThan(3.5);
   }, 40000);
 
-  it('renders a real video with a FULL (Ken Burns ZOOM_IN) photo overlay using FFmpeg', async () => {
+  it.skipIf(!HAS_SAMPLE_CLIP)('renders a real video with a FULL (Ken Burns ZOOM_IN) photo overlay using FFmpeg', async () => {
     expect(fs.existsSync(path.resolve(process.cwd(), 'storage', SOURCE_CLIP_KEY))).toBe(true);
 
     const workDir = path.join(TEST_OUT_DIR, 'work-full-photo');
