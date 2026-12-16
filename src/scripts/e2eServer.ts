@@ -319,6 +319,31 @@ async function bootstrap() {
     logger.info('Second client (Beacon Heights Developers) seeded for isolation checks.');
   }
 
+  // Test sessions without typing passwords: when AUDIT_TOKEN_DIR is set, one refresh token per test
+  // user is written there (files are named after the role). Only valid against this in-memory database.
+  if (process.env.AUDIT_TOKEN_DIR) {
+    const fsp = await import('fs/promises');
+    const crypto = await import('crypto');
+    const { RefreshToken } = await import('../models/RefreshToken.js');
+    const { generateRefreshToken, hashToken } = await import('../utils/token.js');
+    await fsp.mkdir(process.env.AUDIT_TOKEN_DIR, { recursive: true });
+    const people: Array<[string, string]> = [['platform_admin', 'admin@realcrm.in'], ['owner_a', 'owner@apex-luxury.in'], ['viewer_a', 'viewer@apex-luxury.in'], ['manager_a', 'manager@apex-luxury.in'], ['owner_b', 'owner@beacon-heights.in']];
+    for (const [label, email] of people) {
+      const u = await User.findOne({ email });
+      if (!u) continue;
+      const m = await Membership.findOne({ userId: u._id });
+      // platform admins have no membership: their session is attached to the first client, as a real login does
+      const tenantId = m?.organizationId ?? (await Organization.findOne().sort({ createdAt: 1 }))?._id;
+      // a refresh token works once (it rotates), so write 30 per user: <role>.<n>.txt
+      for (let n = 1; n <= 30; n++) {
+        const refresh = generateRefreshToken({ userId: String(u._id), organizationId: tenantId ? String(tenantId) : 'platform-root', tokenId: crypto.randomUUID() });
+        await RefreshToken.create({ organizationId: tenantId, userId: u._id, token: hashToken(refresh), deviceInfo: 'audit', isRevoked: false, expiresAt: new Date(Date.now() + 86400000) });
+        await fsp.writeFile(`${process.env.AUDIT_TOKEN_DIR}/${label}.${n}.txt`, refresh);
+      }
+    }
+    logger.info('Audit sessions written.');
+  }
+
   // Start Express HTTP Server (this computer only)
   const app = createApp();
   const port = process.env.PORT || 5000;
