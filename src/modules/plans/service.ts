@@ -27,6 +27,7 @@ import {
   syncReelApproval,
   assertNotLocked,
   supersedePendingApprovals,
+  withReelViews,
 } from './reelPlanning.js';
 import { rollingScheduler } from '../../scheduler/rollingScheduler.js';
 import { jobQueue } from '../../queue/jobQueue.js';
@@ -301,7 +302,8 @@ export class PlanService {
       query.scheduledDate = { $gte: startDate, $lt: endDate };
     }
 
-    return PlanItem.find(query).sort({ scheduledDate: 1, scheduledTime: 1 });
+    const items = await PlanItem.find(query).sort({ scheduledDate: 1, scheduledTime: 1 });
+    return withReelViews(orgId, items);
   }
 
   /**

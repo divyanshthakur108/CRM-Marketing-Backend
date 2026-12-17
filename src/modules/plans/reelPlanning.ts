@@ -1,12 +1,16 @@
 import crypto from 'crypto';
 import { Types } from 'mongoose';
 import { PlanItem, IPlanItem } from '../../models/PlanItem.js';
+import { Plan } from '../../models/Plan.js';
+import { Project } from '../../models/Project.js';
+import { Organization } from '../../models/Organization.js';
+import { ReelPublication } from '../../models/ReelPublication.js';
 import { Approval } from '../../models/Approval.js';
 import { MetaConnection } from '../../models/index.js';
 import { AppError } from '../../utils/AppError.js';
-import { computeScheduledAt } from '../../utils/zonedTime.js';
+import { computeScheduledAt, dayFromInput, zonedDateTimeToUtc } from '../../utils/zonedTime.js';
 import { reelPublishingService } from '../meta/reels/reelPublishingService.js';
-import { PlanItemReelInput } from './validation.js';
+import { PlanItemReelInput, ScheduleReelInput } from './validation.js';
 
 /** Loads a calendar item together with the fields that are hidden from normal queries */
 export const REEL_SELECT = '+reel.mediaKey +reel.approvedHash';
@@ -86,6 +90,42 @@ export function assertNotLocked(item: IPlanItem, what: string) {
   }
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** What the browser needs to show a Reel on a calendar item (no file paths, no fingerprints) */
+export interface ReelView {
+  previewUrl?: string;
+  pageName?: string;
+  postUrl?: string;
+  publicationState?: string;
+}
+
+/** Plain JSON of calendar items with the preview link, Page name and Facebook link of their Reel added */
+export async function withReelViews<T extends IPlanItem>(organizationId: Types.ObjectId, items: T[]): Promise<Array<Record<string, unknown>>> {
+  const withReel = items.filter((i) => i.reel?.mediaId);
+  if (withReel.length === 0) return items.map((i) => i.toJSON() as unknown as Record<string, unknown>);
+  const [keyed, conn, pubs] = await Promise.all([
+    PlanItem.find({ _id: { $in: withReel.map((i) => i._id) }, organizationId }).select('+reel.mediaKey'),
+    MetaConnection.findOne({ organizationId }).select('facebookPage.pageId facebookPage.pageName'),
+    ReelPublication.find({ organizationId, _id: { $in: withReel.map((i) => i.reel?.publicationId).filter(Boolean) } }).select('state postUrl'),
+  ]);
+  const keys = new Map(keyed.map((k) => [String(k._id), k.reel?.mediaKey]));
+  const pubById = new Map(pubs.map((p) => [String(p._id), p]));
+  return items.map((i) => {
+    const json = i.toJSON() as unknown as Record<string, unknown> & { reel?: Record<string, unknown> };
+    if (!i.reel?.mediaId) return json;
+    const key = keys.get(String(i._id));
+    const pub = i.reel.publicationId ? pubById.get(String(i.reel.publicationId)) : undefined;
+    const view: ReelView = {
+      previewUrl: key ? `/storage/${key}` : undefined,
+      pageName: conn?.facebookPage?.pageId === i.reel.pageId ? conn?.facebookPage?.pageName : undefined,
+      postUrl: pub?.postUrl,
+      publicationState: pub?.state,
+    };
+    return { ...json, reelView: view };
+  });
+}
+
 class PlanReelService {
   private async load(organizationId: string, itemId: string): Promise<IPlanItem> {
     if (!Types.ObjectId.isValid(itemId)) throw AppError.notFound('Plan item not found');
@@ -135,6 +175,42 @@ class PlanReelService {
     item.version += 1;
     await item.save();
     return PlanItem.findById(item._id);
+  }
+
+  /** "Schedule to Facebook": an existing generated video becomes a calendar item (still needs approval) */
+  async scheduleFromVideo(organizationId: string, input: ScheduleReelInput) {
+    const orgId = new Types.ObjectId(organizationId);
+    const project = Types.ObjectId.isValid(input.projectId) ? await Project.findOne({ _id: input.projectId, organizationId: orgId }) : null;
+    if (!project) throw AppError.notFound('Project not found');
+    const media = await reelPublishingService.resolveOwnedMedia(organizationId, input.mediaId);
+    await this.currentPageId(organizationId); // fail early, before anything is created
+
+    const day = dayFromInput(input.scheduledDate);
+    let plan = await Plan.findOne({ organizationId: orgId, month: day.m, year: day.y });
+    if (!plan) {
+      plan = await Plan.create({ organizationId: orgId, projectId: project._id, cycleName: `${MONTHS[day.m - 1]} ${day.y} Marketing Plan`, month: day.m, year: day.y, status: 'DRAFT', version: 1 });
+    }
+    const title = (input.title || media.title || 'Facebook Reel').slice(0, 160);
+    const item = await PlanItem.create({
+      organizationId: orgId,
+      planId: plan._id,
+      projectId: project._id,
+      projectName: project.name,
+      title,
+      type: 'REEL_9x16',
+      channel: 'FACEBOOK',
+      scheduledDate: new Date(Date.UTC(day.y, day.m - 1, day.d)),
+      scheduledTime: input.scheduledTime,
+      scheduledAt: zonedDateTimeToUtc(day, input.scheduledTime, input.timezone),
+      timezone: input.timezone,
+      topic: title,
+      creativeBrief: 'Existing generated video scheduled for Facebook.',
+      approvalStatus: 'DRAFT',
+      publishStatus: 'UNSCHEDULED',
+      version: 1,
+    });
+    await Plan.updateOne({ _id: plan._id }, { $inc: { itemsCount: 1 } });
+    return this.setReel(organizationId, String(item._id), { mediaId: input.mediaId, caption: input.caption, hashtags: input.hashtags, aiGenerated: input.aiGenerated });
   }
 
   async clearReel(organizationId: string, itemId: string) {
@@ -227,6 +303,39 @@ class PlanReelService {
     }
     await item.save();
   }
+}
+
+/** Everything an approver needs to judge a Reel approval: video, caption, Page, time, project and client */
+export async function reelApprovalDetails(organizationId: Types.ObjectId, planItemIds: Types.ObjectId[]) {
+  if (planItemIds.length === 0) return new Map<string, Record<string, unknown>>();
+  const [items, org, conn] = await Promise.all([
+    PlanItem.find({ _id: { $in: planItemIds }, organizationId, 'reel.mediaId': { $exists: true } }).select('+reel.mediaKey'),
+    Organization.findById(organizationId).select('name'),
+    MetaConnection.findOne({ organizationId }).select('facebookPage.pageId facebookPage.pageName'),
+  ]);
+  const out = new Map<string, Record<string, unknown>>();
+  for (const i of items) {
+    const r = i.reel!;
+    out.set(String(i._id), {
+      planItemId: String(i._id),
+      title: i.title,
+      projectName: i.projectName,
+      clientName: org?.name,
+      mediaTitle: r.mediaTitle,
+      previewUrl: r.mediaKey ? `/storage/${r.mediaKey}` : undefined,
+      caption: r.caption,
+      hashtags: r.hashtags || [],
+      aiGenerated: r.aiGenerated !== false,
+      pageId: r.pageId,
+      pageName: conn?.facebookPage?.pageId === r.pageId ? conn?.facebookPage?.pageName : undefined,
+      scheduledAt: i.scheduledAt,
+      scheduledTime: i.scheduledTime,
+      timezone: i.timezone,
+      itemApprovalStatus: i.approvalStatus,
+      itemPublishStatus: i.publishStatus,
+    });
+  }
+  return out;
 }
 
 export const planReelService = new PlanReelService();

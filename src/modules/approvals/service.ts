@@ -112,6 +112,11 @@ export class ApprovalService {
       throw AppError.notFound('Approval item not found');
     }
 
+    // Rejecting a Reel needs a reason so the editor knows what to fix
+    if (input.decision === 'CHANGES_REQUESTED' && approval.contentHash && !input.feedback?.trim()) {
+      throw AppError.badRequest('Please write the reason for rejecting this Reel.');
+    }
+
     // A Reel can only be approved as submitted: refuse a decision on stale content
     if (input.decision === 'APPROVED') {
       await planReelService.assertApprovalCurrent(String(orgId), approval);

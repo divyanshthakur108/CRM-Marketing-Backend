@@ -88,6 +88,16 @@ export const planItemReelSchema = z.object({
 });
 export type PlanItemReelInput = z.infer<typeof planItemReelSchema>;
 
+/** "Schedule to Facebook" from Creative Lab / Video Studio: an existing generated video becomes a calendar item */
+export const scheduleReelSchema = planItemReelSchema.extend({
+  projectId: z.string().length(24, 'Choose a project'),
+  title: z.string().trim().max(160).optional(),
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date'),
+  scheduledTime: timeOfDay.default('18:00'),
+  timezone: timeZone.default('Asia/Kolkata'),
+});
+export type ScheduleReelInput = z.infer<typeof scheduleReelSchema>;
+
 export const reschedulePlanItemSchema = z.object({
   scheduledDate: z.string().min(1, 'Scheduled date is required'),
   scheduledTime: timeOfDay.optional(),

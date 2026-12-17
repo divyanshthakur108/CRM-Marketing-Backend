@@ -71,6 +71,12 @@ planItemsRouter.patch(
   asyncHandler((req: Request, res: Response) => planController.updatePlanItem(req, res))
 );
 
+planItemsRouter.post(
+  '/schedule-reel',
+  authorize('plans:create'),
+  asyncHandler((req: Request, res: Response) => planController.scheduleReel(req, res))
+);
+
 planItemsRouter.put(
   '/:id/reel',
   authorize('plans:update'),
