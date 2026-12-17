@@ -402,7 +402,7 @@ async function bootstrap() {
         sizeBytes: fs.statSync(samples[0]).size,
         sha256: 'demo-asset-hash-1',
         status: 'DONE',
-        knowledge: { summary: 'Test clip (fake data)' },
+        knowledge: { kind: 'video', summary: 'Test clip (fake data)', shots: [{ space: 'living room' }] },
       });
     }
     if (process.env.AUDIT_REELS_FAIL_FIRST === '1') {
