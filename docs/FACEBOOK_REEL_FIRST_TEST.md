@@ -3,6 +3,11 @@
 Nothing in this file publishes anything by itself. Every step that talks to Facebook is run by you, on your machine.
 **Never paste a token, App Secret or password into chat, a file, a screenshot or a commit.**
 
+## 0. Where the code is
+All Facebook work is on the local branch `feature/facebook-reels`, checked out in **`D:\realcrm_audit\backend`** (and `D:\realcrm_audit\frontend`). Your main folders `D:\realcrm\...` do not have it yet, and I have not merged anything.
+- **Test A** runs from `D:\realcrm_audit\backend` and only reads the video from your main folder. It needs no `.env` and no database.
+- **Test B** (the app) and the encryption-key rotation need this branch merged into your working branches. That needs your approval; tell me when you want it.
+
 ## 1. What Meta's documentation says (checked against the official pages, December 2026)
 | Topic | What the docs say |
 |---|---|
@@ -46,14 +51,14 @@ Test A (below) does **not** need either of these, because it keeps the token onl
 ### 4a. Default admin password
 The platform admin password in `.env` is still the public default. To change it:
 1. Generate a strong secret on your machine (it prints in your terminal only):
-   `cd D:\realcrm\CRM-Marketing-Backend` then `npx tsx src/scripts/generateSecret.ts`
+   `cd D:\realcrm_audit\backend` then `npx tsx src/scripts/generateSecret.ts`
 2. Open `.env`, set `ADMIN_PASSWORD=` to a new password you choose (the generated value works), save.
-3. Run `npx tsx src/scripts/seedAdmin.ts`. It updates the admin account's password to the `.env` value in the database that `MONGODB_URI` points to. **Check `MONGODB_URI` first: if it is not your local test database, stop and tell me.**
+3. In `D:\realcrm\CRM-Marketing-Backend` (your main folder, which has your `.env`) run `npx tsx src/scripts/seedAdmin.ts`. It updates the admin account's password to the `.env` value in the database that `MONGODB_URI` points to. **Check `MONGODB_URI` first: if it is not your local test database, stop and tell me.**
 4. Sign in again. Any other account that still has a default password: use "Forgot password", or tell me which accounts.
 I did not do this for you: it changes real accounts.
 
 ### 4b. Default ENCRYPTION_KEY (needs your approval)
-It protects saved Facebook tokens. Rotation is built and tested (6 tests on a fake database) but **not applied**. To apply it, you approve it and then:
+It protects saved Facebook tokens. Rotation is built and tested (6 tests on a fake database) but **not applied**. To apply it, you approve it, I merge this branch into your working branch (the rotation script is only on this branch), and then in `D:\realcrm\CRM-Marketing-Backend`:
 1. **Back up the database first** (for example `mongodump`, or an Atlas snapshot). Do not continue without a backup.
 2. Generate a new key: `npx tsx src/scripts/generateSecret.ts`
 3. In `.env`: set `ENCRYPTION_KEY_PREVIOUS=<the old key currently in .env>` and `ENCRYPTION_KEY=<the new key>`. Restart the backend.
@@ -70,7 +75,7 @@ Details and the safety reasoning: `docs/ENCRYPTION_KEY_ROTATION.md`.
 
 ### 5A-2. Run the test (PowerShell, in the backend folder)
 ```powershell
-cd D:\realcrm\CRM-Marketing-Backend
+cd D:\realcrm_audit\backend
 
 # hidden prompt: the token is not shown and not saved in history
 $s = Read-Host "Paste the NEW Page token" -AsSecureString
