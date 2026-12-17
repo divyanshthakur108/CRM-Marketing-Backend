@@ -1,0 +1,62 @@
+import { Schema, model, Document, Types } from 'mongoose';
+
+export type ReelState = 'UPLOADING' | 'PROCESSING' | 'PUBLISHED' | 'DRAFT' | 'FAILED';
+
+export interface IReelPublication extends Document {
+  organizationId: Types.ObjectId;
+  requestedBy?: Types.ObjectId;
+  pageId: string;
+  /** File inside the storage folder (never a public link) */
+  sourceKey: string;
+  sha256: string;
+  sizeBytes: number;
+  caption: string;
+  title?: string;
+  isAiGenerated: boolean;
+  /** 'mock' = simulated, 'meta' = real Facebook */
+  mode: 'mock' | 'meta';
+  state: ReelState;
+  videoId?: string;
+  publishStatus?: string;
+  postUrl?: string;
+  errorMessage?: string;
+  errorCode?: number;
+  failedStep?: 'START' | 'UPLOAD' | 'FINISH' | 'PROCESSING';
+  approvedAt: Date;
+  publishedAt?: Date;
+  /** Set only while the reel is active or published; blocks the same file going to the same Page twice */
+  dedupeKey?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const reelSchema = new Schema<IReelPublication>(
+  {
+    organizationId: { type: Schema.Types.ObjectId, ref: 'Organization', required: true, index: true },
+    requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    pageId: { type: String, required: true },
+    sourceKey: { type: String, required: true },
+    sha256: { type: String, required: true },
+    sizeBytes: { type: Number, required: true },
+    caption: { type: String, default: '', maxlength: 2200 },
+    title: { type: String, maxlength: 255 },
+    isAiGenerated: { type: Boolean, default: false },
+    mode: { type: String, enum: ['mock', 'meta'], required: true },
+    state: { type: String, enum: ['UPLOADING', 'PROCESSING', 'PUBLISHED', 'DRAFT', 'FAILED'], default: 'UPLOADING', index: true },
+    videoId: String,
+    publishStatus: String,
+    postUrl: String,
+    errorMessage: String,
+    errorCode: Number,
+    failedStep: { type: String, enum: ['START', 'UPLOAD', 'FINISH', 'PROCESSING'] },
+    approvedAt: { type: Date, required: true },
+    publishedAt: Date,
+    dedupeKey: { type: String },
+  },
+  { timestamps: true }
+);
+
+reelSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
+reelSchema.index({ organizationId: 1, createdAt: -1 });
+
+export const ReelPublication = model<IReelPublication>('ReelPublication', reelSchema);

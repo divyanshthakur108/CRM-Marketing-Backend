@@ -66,7 +66,7 @@ interface MetaEntityResponse {
  * use MockMetaAdapter (META_ADAPTER=mock).
  */
 export class RealMetaAdapter implements IMetaAdapter {
-  private apiVersion = 'v19.0';
+  private apiVersion = process.env.META_GRAPH_VERSION || 'v27.0';
   private baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
 
   async getAuthorizationUrl(state: string): Promise<string> {
@@ -75,7 +75,7 @@ export class RealMetaAdapter implements IMetaAdapter {
       process.env.META_REDIRECT_URI || 'http://localhost:5173/connections/callback'
     );
     const scope = encodeURIComponent(
-      'pages_manage_posts,pages_read_engagement,ads_management,leads_retrieval'
+      'pages_show_list,pages_manage_posts,pages_read_engagement,ads_management,leads_retrieval'
     );
     return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${redirectUri}&state=${encodeURIComponent(
       state
@@ -94,11 +94,12 @@ export class RealMetaAdapter implements IMetaAdapter {
     }
 
     try {
-      const tokenUrl = `${this.baseUrl}/oauth/access_token?client_id=${appId}&redirect_uri=${encodeURIComponent(
-        redirectUri
-      )}&client_secret=${appSecret}&code=${encodeURIComponent(code)}`;
-
-      const res = await fetch(tokenUrl);
+      // The app secret goes in the POST body, never in a URL (URLs end up in logs)
+      const res = await fetch(`${this.baseUrl}/oauth/access_token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }).toString(),
+      });
       const data = (await res.json()) as MetaOAuthTokenResponse;
 
       if (!res.ok || data.error) {
@@ -111,7 +112,9 @@ export class RealMetaAdapter implements IMetaAdapter {
       }
 
       // Fetch accounts (Pages)
-      const accountsRes = await fetch(`${this.baseUrl}/me/accounts?access_token=${userAccessToken}`);
+      const accountsRes = await fetch(`${this.baseUrl}/me/accounts`, {
+        headers: { Authorization: `Bearer ${userAccessToken}` },
+      });
       const accountsData = (await accountsRes.json()) as MetaAccountsResponse;
       const pages = (accountsData.data || []).map((p: MetaPageItem) => ({
         id: p.id,
@@ -120,9 +123,9 @@ export class RealMetaAdapter implements IMetaAdapter {
       }));
 
       // Fetch Ad Accounts
-      const adAccountsRes = await fetch(
-        `${this.baseUrl}/me/adaccounts?fields=name,account_id,currency&access_token=${userAccessToken}`
-      );
+      const adAccountsRes = await fetch(`${this.baseUrl}/me/adaccounts?fields=name,account_id,currency`, {
+        headers: { Authorization: `Bearer ${userAccessToken}` },
+      });
       const adAccountsData = (await adAccountsRes.json()) as MetaAdAccountsResponse;
       const adAccounts = (adAccountsData.data || []).map((a: MetaAdAccountItem) => ({
         id: a.id || `act_${a.account_id}`,

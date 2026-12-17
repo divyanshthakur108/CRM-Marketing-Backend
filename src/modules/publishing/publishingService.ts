@@ -9,6 +9,7 @@ import { metaConnectionService } from '../meta/metaConnectionService.js';
 import { assertHousingPolicyCompliance, validateCampaignLaunchEligibility } from '../meta/housingPolicy.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
+import { env } from '../../config/env.js';
 import { Budget } from '../../models/Budget.js';
 
 export class PublishingService {
@@ -76,7 +77,9 @@ export class PublishingService {
     let pageAccessToken = '';
     try {
       pageAccessToken = await metaConnectionService.getDecryptedPageAccessToken(organizationId);
-    } catch {
+    } catch (err) {
+      // A made-up token is only acceptable in simulated mode; real mode must fail loudly
+      if (env.META_ADAPTER === 'meta') throw err;
       pageAccessToken = 'EAAB_MOCK_FALLBACK_TOKEN';
     }
 
@@ -423,8 +426,8 @@ export class PublishingService {
     let pageAccessToken = 'EAAB_MOCK_FALLBACK';
     try {
       pageAccessToken = await metaConnectionService.getDecryptedPageAccessToken(organizationId);
-    } catch {
-      // fallback
+    } catch (err) {
+      if (env.META_ADAPTER === 'meta') throw err;
     }
 
     const result = await adapter.publishOrganicPost({

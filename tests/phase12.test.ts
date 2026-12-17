@@ -259,8 +259,8 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       expect(res.body.data.connected).toBe(true);
       expect(res.body.data.facebookPage.connected).toBe(true);
       expect(res.body.data.disclaimer).toContain('Meta App Review');
-      // Token is masked preview, not raw
-      expect(res.body.data.facebookPage.tokenPreview).toContain('...');
+      // No part of the token is ever shown
+      expect(res.body.data.facebookPage.tokenPreview).toBe('Stored (encrypted)');
     });
 
     it('disconnects Meta integration cleanly and clears tokens', async () => {

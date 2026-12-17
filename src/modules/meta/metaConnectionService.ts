@@ -4,6 +4,8 @@ import { encryptToken, decryptTokenWithFallback } from '../../utils/crypto.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
+import { signOAuthState, verifyOAuthState } from './oauthState.js';
+import { assertSafeToStoreRealTokens } from './tokenSafety.js';
 
 export class MetaConnectionService {
   /**
@@ -11,7 +13,8 @@ export class MetaConnectionService {
    */
   async getConnectUrl(organizationId: string): Promise<{ url: string; state: string; adapterMode: string }> {
     const adapter = getMetaAdapter();
-    const state = JSON.stringify({ orgId: organizationId, timestamp: Date.now() });
+    // Signed and time-limited, so a callback can only finish a login this server started for this client
+    const state = signOAuthState(organizationId);
     const url = await adapter.getAuthorizationUrl(state);
     return {
       url,
@@ -23,10 +26,21 @@ export class MetaConnectionService {
   /**
    * Handles OAuth callback, exchanges authorization code for tokens, encrypts tokens, and stores them.
    */
-  async handleCallback(organizationId: string, code: string): Promise<IMetaConnection> {
+  async handleCallback(organizationId: string, code: string, state?: string): Promise<IMetaConnection> {
+    const live = env.META_ADAPTER === 'meta';
+    if (live) {
+      assertSafeToStoreRealTokens();
+      if (!state || !verifyOAuthState(state, organizationId)) {
+        throw new AppError(400, 'INVALID_OAUTH_STATE', 'The Facebook login could not be verified. Start the connection again.');
+      }
+    }
     const adapter = getMetaAdapter();
     const result = await adapter.exchangeCodeForTokens(code);
 
+    if (live && result.pages.length === 0) {
+      throw new AppError(422, 'NO_FACEBOOK_PAGE', 'No Facebook Page was shared with the app. Choose a Page in the Facebook login and try again.');
+    }
+    // Made-up placeholder accounts exist only in simulated mode; real mode never invents a Page
     const primaryPage = result.pages[0] || {
       id: 'mock_page_default',
       name: 'RealCRM Default Page',
@@ -98,15 +112,14 @@ export class MetaConnectionService {
       };
     }
 
-    // Mask encrypted token preview
-    const hasToken = Boolean(conn.facebookPage.accessToken);
+    // Never show any part of the token. Only say whether a readable one is stored.
     let tokenPreview = 'None';
-    if (hasToken) {
+    if (conn.facebookPage.accessToken) {
       try {
-        const decrypted = decryptTokenWithFallback(conn.facebookPage.accessToken!);
-        tokenPreview = `${decrypted.slice(0, 8)}...${decrypted.slice(-4)}`;
+        decryptTokenWithFallback(conn.facebookPage.accessToken);
+        tokenPreview = 'Stored (encrypted)';
       } catch {
-        tokenPreview = 'Encrypted (AES-256-GCM)';
+        tokenPreview = 'Stored but unreadable - reconnect Facebook';
       }
     }
 

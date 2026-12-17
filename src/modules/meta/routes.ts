@@ -4,6 +4,7 @@ import { authenticate } from '../../middleware/authenticate.js';
 import { resolveTenant } from '../../middleware/resolveTenant.js';
 import { authorize } from '../../middleware/authorize.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { reelRouter } from './reels/reelRoutes.js';
 
 const router = Router();
 
@@ -33,5 +34,7 @@ router.post(
   authorize('campaigns:create'),
   asyncHandler((req: Request, res: Response) => metaController.disconnect(req, res))
 );
+
+router.use(reelRouter);
 
 export const metaRouter = router;

@@ -18,13 +18,15 @@ export class MetaController {
     if (!orgId) {
       throw AppError.badRequest('Organization context is required');
     }
-    const { code } = req.body;
+    const { code, state } = req.body;
     if (!code) {
       throw AppError.badRequest('Authorization code is required');
     }
 
-    const connection = await metaConnectionService.handleCallback(orgId, code);
-    return sendSuccess(res, connection, 200, { message: 'Meta account connected successfully' });
+    await metaConnectionService.handleCallback(orgId, code, typeof state === 'string' ? state : undefined);
+    // Return the safe status view, never the saved record (it holds the encrypted token)
+    const status = await metaConnectionService.getConnectionStatus(orgId);
+    return sendSuccess(res, status, 200, { message: 'Meta account connected successfully' });
   }
 
   async getStatus(req: Request, res: Response) {
