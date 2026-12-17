@@ -12,6 +12,7 @@
  */
 import fs from 'fs';
 import { GraphReelClient, MetaGraphError } from '../modules/meta/reels/graphReelClient.js';
+import { checkReelFile } from '../modules/meta/reels/reelFormatCheck.js';
 
 const args = process.argv.slice(2);
 const file = args.find((a) => !a.startsWith('--'));
@@ -35,6 +36,15 @@ async function main() {
   if (!token) fail('META_TEST_PAGE_TOKEN is not set.');
   if (!pageId) fail('META_TEST_PAGE_ID is not set.');
   if (!allowed.includes(pageId)) fail('This Page is not in META_REEL_ALLOWED_PAGE_IDS. Only the test Page may be used.');
+
+  const format = await checkReelFile(file).catch((e: Error) => fail(e.message));
+  console.log(`Video: ${format.summary}`);
+  format.warnings.forEach((w) => console.log(`  note: ${w}`));
+  if (!format.ok) {
+    format.problems.forEach((p) => console.error(`  problem: ${p}`));
+    fail('This video does not meet Facebook Reel rules.');
+  }
+  console.log('✔ Video format is accepted by Facebook Reels.');
 
   const publish = flag('publish');
   console.log(`File: ${file} (${(size / 1048576).toFixed(1)} MB)`);

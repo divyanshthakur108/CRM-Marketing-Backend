@@ -74,12 +74,19 @@ export class RealMetaAdapter implements IMetaAdapter {
     const redirectUri = encodeURIComponent(
       process.env.META_REDIRECT_URI || 'http://localhost:5173/connections/callback'
     );
+    const base = `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${redirectUri}&state=${encodeURIComponent(
+      state
+    )}`;
+    // Facebook Login for Business: a Configuration ID replaces the scope list (the permissions live in the configuration)
+    const configId = (process.env.META_LOGIN_CONFIG_ID || '').trim();
+    if (configId) {
+      const systemUser = /^(1|true|on)$/i.test(process.env.META_LOGIN_CONFIG_SYSTEM_USER || '');
+      return `${base}&config_id=${encodeURIComponent(configId)}&response_type=code${systemUser ? '&override_default_response_type=true' : ''}`;
+    }
     const scope = encodeURIComponent(
       'pages_show_list,pages_manage_posts,pages_read_engagement,ads_management,leads_retrieval'
     );
-    return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${redirectUri}&state=${encodeURIComponent(
-      state
-    )}&scope=${scope}`;
+    return `${base}&scope=${scope}`;
   }
 
   async exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult> {
