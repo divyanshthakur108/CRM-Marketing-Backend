@@ -7,6 +7,7 @@ import {
   IMetaAdCreativeParams,
   IMetaAdParams,
   IMetaExchangeResult,
+  IMetaTokenInfo,
 } from './meta.adapter.interface.js';
 import { logger } from '../../../config/logger.js';
 
@@ -89,6 +90,25 @@ export class RealMetaAdapter implements IMetaAdapter {
     return `${base}&scope=${scope}`;
   }
 
+  async inspectToken(token: string): Promise<IMetaTokenInfo> {
+    const appId = process.env.META_APP_ID;
+    const appSecret = process.env.META_APP_SECRET;
+    if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be configured to check a token.');
+    // The app access token is "appId|appSecret"; it goes in a header, never in the address
+    const res = await fetch(`${this.baseUrl.replace(/\/v[\d.]+$/, '')}/debug_token?${new URLSearchParams({ input_token: token }).toString()}`, {
+      headers: { Authorization: `Bearer ${appId}|${appSecret}` },
+    });
+    const body = (await res.json()) as { data?: { is_valid?: boolean; expires_at?: number; scopes?: string[] }; error?: MetaApiError };
+    if (!res.ok || body.error || !body.data) throw new Error(body.error?.message || 'Facebook could not check the token');
+    const exp = body.data.expires_at;
+    return {
+      isValid: Boolean(body.data.is_valid),
+      // Meta's reference does not say what 0 means; treat it as "no expiry date reported"
+      expiresAt: typeof exp === 'number' && exp > 0 ? new Date(exp * 1000) : undefined,
+      scopes: body.data.scopes ?? [],
+    };
+  }
+
   async exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult> {
     const appId = process.env.META_APP_ID;
     const appSecret = process.env.META_APP_SECRET;
@@ -113,9 +133,32 @@ export class RealMetaAdapter implements IMetaAdapter {
         throw new Error(data.error?.message || 'Meta OAuth token exchange failed');
       }
 
-      const userAccessToken = data.access_token;
+      let userAccessToken = data.access_token;
       if (!userAccessToken) {
         throw new Error('Meta OAuth exchange did not return an access token');
+      }
+
+      // Long-lived exchange (Meta: grant_type=fb_exchange_token). Page tokens fetched with a long-lived user token
+      // have no expiry date. A system-user (business) token cannot be exchanged, so a refusal keeps the original.
+      try {
+        const longRes = await fetch(`${this.baseUrl}/oauth/access_token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'fb_exchange_token',
+            client_id: appId,
+            client_secret: appSecret,
+            fb_exchange_token: userAccessToken,
+          }).toString(),
+        });
+        const longData = (await longRes.json()) as MetaOAuthTokenResponse;
+        if (longRes.ok && !longData.error && longData.access_token) {
+          userAccessToken = longData.access_token;
+        } else {
+          logger.warn({ code: longData.error?.code }, 'Long-lived token exchange was not accepted; using the original token');
+        }
+      } catch (err) {
+        logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Long-lived token exchange failed; using the original token');
       }
 
       // Fetch accounts (Pages)
@@ -142,9 +185,8 @@ export class RealMetaAdapter implements IMetaAdapter {
 
       return {
         accessToken: userAccessToken,
-        tokenExpiry: data.expires_in
-          ? new Date(Date.now() + data.expires_in * 1000)
-          : new Date(Date.now() + 60 * 24 * 3600 * 1000),
+        // No guessed expiry: the real one is read from Facebook for the chosen Page token (inspectToken)
+        tokenExpiry: undefined,
         pages,
         adAccounts,
         instagramAccounts: [],

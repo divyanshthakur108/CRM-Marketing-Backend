@@ -58,7 +58,17 @@ export interface IMetaExchangeResult {
   instagramAccounts: Array<{ id: string; handle: string }>;
 }
 
+/** What Facebook says about one token (never contains the token itself) */
+export interface IMetaTokenInfo {
+  isValid: boolean;
+  /** Undefined when Facebook reports no expiry date (long-lived Page tokens) */
+  expiresAt?: Date;
+  scopes: string[];
+}
+
 export interface IMetaAdapter {
+  /** Asks Facebook whether a token is valid and when it expires (Graph debug_token) */
+  inspectToken(token: string): Promise<IMetaTokenInfo>;
   getAuthorizationUrl(state: string): Promise<string>;
   exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult>;
   publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult>;

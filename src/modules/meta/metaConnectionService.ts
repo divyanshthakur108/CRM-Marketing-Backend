@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import { MetaConnection, IMetaConnection } from '../../models/MetaConnection.js';
 import { getMetaAdapter } from './adapters/index.js';
 import { encryptToken, decryptTokenWithFallback } from '../../utils/crypto.js';
@@ -6,6 +7,17 @@ import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { signOAuthState, verifyOAuthState } from './oauthState.js';
 import { assertSafeToStoreRealTokens } from './tokenSafety.js';
+import { PendingMetaSelection } from '../../models/PendingMetaSelection.js';
+
+export type CallbackOutcome =
+  | { kind: 'connected' }
+  | { kind: 'select_page'; selectionId: string; pages: Array<{ id: string; name: string }> };
+
+interface ChosenAccounts {
+  page: { id: string; name: string; accessToken: string };
+  adAccount?: { id: string; name: string; currency: string };
+  instagram?: { id: string; handle: string };
+}
 
 export class MetaConnectionService {
   /**
@@ -26,7 +38,7 @@ export class MetaConnectionService {
   /**
    * Handles OAuth callback, exchanges authorization code for tokens, encrypts tokens, and stores them.
    */
-  async handleCallback(organizationId: string, code: string, state?: string): Promise<IMetaConnection> {
+  async handleCallback(organizationId: string, code: string, state?: string): Promise<CallbackOutcome> {
     const live = env.META_ADAPTER === 'meta';
     if (live) {
       assertSafeToStoreRealTokens();
@@ -41,57 +53,83 @@ export class MetaConnectionService {
       throw new AppError(422, 'NO_FACEBOOK_PAGE', 'No Facebook Page was shared with the app. Choose a Page in the Facebook login and try again.');
     }
     // Made-up placeholder accounts exist only in simulated mode; real mode never invents a Page
-    const primaryPage = result.pages[0] || {
-      id: 'mock_page_default',
-      name: 'RealCRM Default Page',
-      accessToken: 'EAAB_MOCK_FALLBACK',
-    };
+    const pages = result.pages.length
+      ? result.pages
+      : [{ id: 'mock_page_default', name: 'RealCRM Default Page', accessToken: 'EAAB_MOCK_FALLBACK' }];
+    const adAccount = result.adAccounts[0] || { id: 'act_mock_default', name: 'RealCRM Ad Manager', currency: 'INR' };
+    const instagram = result.instagramAccounts[0] || { id: 'mock_ig_default', handle: '@realcrm_official' };
 
-    const primaryAdAccount = result.adAccounts[0] || {
-      id: 'act_mock_default',
-      name: 'RealCRM Ad Manager',
-      currency: 'INR',
-    };
+    if (pages.length > 1) {
+      // The person picks the Page; nothing is connected until they do. Tokens wait encrypted for 10 minutes.
+      await PendingMetaSelection.deleteMany({ organizationId });
+      const pending = await PendingMetaSelection.create({
+        organizationId,
+        pages: pages.map((p) => ({ id: p.id, name: p.name, accessToken: encryptToken(p.accessToken) })),
+        adAccount,
+        instagram,
+      });
+      return { kind: 'select_page', selectionId: String(pending._id), pages: pages.map((p) => ({ id: p.id, name: p.name })) };
+    }
 
-    const primaryIg = result.instagramAccounts[0] || {
-      id: 'mock_ig_default',
-      handle: '@realcrm_official',
-    };
+    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram });
+    return { kind: 'connected' };
+  }
+
+  /** Finishes a connection after the person chose one of the Pages they shared. */
+  async selectPage(organizationId: string, selectionId: string, pageId: string): Promise<void> {
+    if (!Types.ObjectId.isValid(selectionId)) throw AppError.badRequest('This Page choice is no longer valid. Connect again.');
+    // Scoped to this client: another client's pending choice is simply "not found"
+    const pending = await PendingMetaSelection.findOne({ _id: selectionId, organizationId });
+    if (!pending) throw new AppError(404, 'SELECTION_EXPIRED', 'This Page choice expired. Connect Facebook again.');
+    const chosen = pending.pages.find((p) => p.id === pageId);
+    if (!chosen) throw AppError.badRequest('That Page was not one of the Pages you shared.');
+    if (env.META_ADAPTER === 'meta') assertSafeToStoreRealTokens();
+    await this.completeConnection(organizationId, {
+      page: { id: chosen.id, name: chosen.name, accessToken: decryptTokenWithFallback(chosen.accessToken) },
+      adAccount: pending.adAccount,
+      instagram: pending.instagram,
+    });
+    await PendingMetaSelection.deleteOne({ _id: pending._id });
+  }
+
+  private async completeConnection(organizationId: string, chosen: ChosenAccounts): Promise<IMetaConnection> {
+    const live = env.META_ADAPTER === 'meta';
+    const adapter = getMetaAdapter();
+    const { page, adAccount, instagram } = chosen;
+
+    // Ask Facebook about the Page token itself: refuse a token that is already invalid, and keep its real expiry
+    let expiresAt: Date | undefined;
+    if (live) {
+      let info;
+      try {
+        info = await adapter.inspectToken(page.accessToken);
+      } catch (err) {
+        logger.warn({ organizationId, err: err instanceof Error ? err.message : 'unknown' }, 'Could not check the Page token with Facebook');
+        throw new AppError(502, 'TOKEN_CHECK_FAILED', 'Facebook could not confirm this Page token. Try again in a moment.');
+      }
+      if (!info.isValid) {
+        throw new AppError(422, 'TOKEN_INVALID', 'Facebook says this Page token is not valid. Connect Facebook again.');
+      }
+      expiresAt = info.expiresAt;
+    } else {
+      expiresAt = new Date(Date.now() + 60 * 24 * 3600 * 1000);
+    }
 
     // Encrypt Page Access Token using AES-256-GCM
-    const encryptedPageToken = encryptToken(primaryPage.accessToken);
+    const set: Record<string, unknown> = {
+      facebookPage: { pageId: page.id, pageName: page.name, accessToken: encryptToken(page.accessToken), connected: true },
+      instagramAccount: { accountId: instagram?.id || '', handle: instagram?.handle || '', connected: Boolean(instagram) },
+      adAccount: { accountId: adAccount?.id || '', name: adAccount?.name || '', currency: adAccount?.currency || 'INR', connected: Boolean(adAccount) },
+      systemUserActive: true,
+      reconnectRequired: false,
+    };
+    const update: Record<string, unknown> = { $set: set };
+    if (expiresAt) set.tokenExpiresAt = expiresAt;
+    else update.$unset = { tokenExpiresAt: '' };
 
-    const connection = await MetaConnection.findOneAndUpdate(
-      { organizationId },
-      {
-        $set: {
-          facebookPage: {
-            pageId: primaryPage.id,
-            pageName: primaryPage.name,
-            accessToken: encryptedPageToken,
-            connected: true,
-          },
-          instagramAccount: {
-            accountId: primaryIg.id,
-            handle: primaryIg.handle,
-            connected: true,
-          },
-          adAccount: {
-            accountId: primaryAdAccount.id,
-            name: primaryAdAccount.name,
-            currency: primaryAdAccount.currency || 'INR',
-            connected: true,
-          },
-          systemUserActive: true,
-          reconnectRequired: false,
-          tokenExpiresAt: result.tokenExpiry || new Date(Date.now() + 60 * 24 * 3600 * 1000),
-        },
-      },
-      { upsert: true, new: true }
-    );
-
+    const connection = await MetaConnection.findOneAndUpdate({ organizationId }, update, { upsert: true, new: true });
     logger.info({ organizationId }, 'Meta accounts connected successfully and token encrypted');
-    return connection;
+    return connection!;
   }
 
   /**
@@ -146,6 +184,8 @@ export class MetaConnectionService {
       },
       systemUserActive: conn.systemUserActive,
       tokenExpiresAt: conn.tokenExpiresAt,
+      // Facebook reported no expiry date for this Page token (long-lived Page tokens)
+      tokenNeverExpires: Boolean(conn.facebookPage.connected && conn.facebookPage.accessToken && !conn.tokenExpiresAt),
       tokenExpired: Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
       reconnectRequired: Boolean(conn.reconnectRequired) || Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
       reelsEnabled: /^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || ''),
@@ -164,6 +204,8 @@ export class MetaConnectionService {
         $set: {
           'facebookPage.connected': false,
           'facebookPage.accessToken': '',
+          'facebookPage.pageId': '',
+          'facebookPage.pageName': '',
           'instagramAccount.connected': false,
           'adAccount.connected': false,
           systemUserActive: false,

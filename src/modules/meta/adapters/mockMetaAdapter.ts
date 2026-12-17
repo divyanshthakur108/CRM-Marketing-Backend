@@ -7,6 +7,7 @@ import {
   IMetaAdCreativeParams,
   IMetaAdParams,
   IMetaExchangeResult,
+  IMetaTokenInfo,
 } from './meta.adapter.interface.js';
 
 export class MockMetaAdapter implements IMetaAdapter {
@@ -42,6 +43,13 @@ export class MockMetaAdapter implements IMetaAdapter {
     this.simulatedErrorMessage = errorMessage;
   }
 
+  /** Test hook: how many Pages the simulated login returns (default 1) */
+  simulatedPageCount = 1;
+
+  async inspectToken(_token: string): Promise<IMetaTokenInfo> {
+    return { isValid: true, scopes: ['pages_show_list', 'pages_manage_posts', 'pages_read_engagement'] };
+  }
+
   async getAuthorizationUrl(state: string): Promise<string> {
     return `https://www.facebook.com/v19.0/dialog/oauth?client_id=mock_meta_app_id&redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fconnections%2Fcallback&state=${encodeURIComponent(
       state
@@ -57,13 +65,11 @@ export class MockMetaAdapter implements IMetaAdapter {
     return {
       accessToken: `EAAB_MOCK_USER_TOKEN_${tokenSuffix}`,
       tokenExpiry: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000), // 60 days
-      pages: [
-        {
-          id: 'mock_page_101',
-          name: 'Apex Imperial Tower Official',
-          accessToken: `EAAB_MOCK_PAGE_TOKEN_${tokenSuffix}`,
-        },
-      ],
+      pages: Array.from({ length: Math.max(1, this.simulatedPageCount) }, (_v, i) => ({
+        id: `mock_page_${101 + i}`,
+        name: i === 0 ? 'Apex Imperial Tower Official' : `Apex Second Page ${i + 1}`,
+        accessToken: `EAAB_MOCK_PAGE_TOKEN_${tokenSuffix}_${i}`,
+      })),
       adAccounts: [
         {
           id: 'act_mock_9001',

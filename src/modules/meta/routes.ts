@@ -23,6 +23,12 @@ router.post(
   asyncHandler((req: Request, res: Response) => metaController.handleCallback(req, res))
 );
 
+router.post(
+  '/select-page',
+  authorize('campaigns:create'),
+  asyncHandler((req: Request, res: Response) => metaController.selectPage(req, res))
+);
+
 router.get(
   '/status',
   authorize('campaigns:read'),

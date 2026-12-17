@@ -29,6 +29,7 @@ import { CreativeLabReel } from '../modules/creativelab/studio/model.js';
 import { mockReelClient } from '../modules/meta/reels/mockReelClient.js';
 import { ReelScheduler } from '../modules/meta/reels/reelScheduler.js';
 import { logger } from '../config/logger.js';
+import { mockMetaAdapter } from '../modules/meta/adapters/mockMetaAdapter.js';
 
 async function bootstrap() {
   logger.info('Starting MongoMemoryServer for E2E testing...');
@@ -328,6 +329,9 @@ async function bootstrap() {
     });
     logger.info('Second client (Beacon Heights Developers) seeded for isolation checks.');
   }
+
+  // Demo only: how many Pages the SIMULATED Facebook login shares (2+ shows the "Select Facebook Page" step)
+  mockMetaAdapter.simulatedPageCount = Number(process.env.AUDIT_PAGE_COUNT || '1');
 
   // 14. Reel publishing demo data (only when AUDIT_REELS=1): a simulated connected Facebook Page and two
   // fake generated videos, so the publish screens can be tried without Facebook. AUDIT_REEL_MP4 = ';'-separated sample files.

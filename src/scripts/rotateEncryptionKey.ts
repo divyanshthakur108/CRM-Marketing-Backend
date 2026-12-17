@@ -12,6 +12,7 @@
  */
 import mongoose from 'mongoose';
 import { MetaConnection } from '../models/MetaConnection.js';
+import { PendingMetaSelection } from '../models/PendingMetaSelection.js';
 import { decryptToken, encryptToken } from '../utils/crypto.js';
 
 export interface RotationReport {
@@ -56,6 +57,8 @@ export async function rotateEncryptionKey(oldKey: string, newKey: string, apply:
     }
     report.rotated++;
   }
+  // Unfinished "choose a Page" records hold tokens for at most 10 minutes; drop them so nothing is left on the old key
+  if (apply) await PendingMetaSelection.deleteMany({});
   return report;
 }
 
