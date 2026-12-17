@@ -26,6 +26,8 @@ export interface PublishReelInput {
   /** true = save as a private draft on the Page instead of publishing publicly */
   asDraft?: boolean;
   isAiGenerated?: boolean;
+  /** Set by the scheduled publisher so the record can be traced back to its calendar item */
+  planItemId?: string;
   /** Must be true: the person clicked "I approve publishing this video" */
   confirmPublish: boolean;
 }
@@ -202,6 +204,7 @@ export class ReelPublishingService {
         pageId,
         sourceKey: media.key,
         mediaId: media.mediaId,
+        planItemId: input.planItemId ? new Types.ObjectId(input.planItemId) : undefined,
         asDraft: Boolean(input.asDraft),
         sha256,
         sizeBytes: size,

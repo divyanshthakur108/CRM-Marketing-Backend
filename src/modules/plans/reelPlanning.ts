@@ -217,6 +217,9 @@ class PlanReelService {
       item.reel.approvedHash = reelContentHash(item);
       item.reel.approvedAt = new Date();
       item.reel.approvedBy = new Types.ObjectId(userId);
+      item.reel.lastError = undefined;
+      item.reel.lastErrorCode = undefined;
+      item.reel.uncertain = undefined;
       if (!['PAUSED', 'CANCELLED', 'PUBLISHING', 'PUBLISHED'].includes(item.publishStatus)) item.publishStatus = 'SCHEDULED';
     } else {
       dropReelApproval(item);

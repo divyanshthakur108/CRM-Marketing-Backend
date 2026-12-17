@@ -52,6 +52,13 @@ export interface IPlanItemReel {
   approvedBy?: Types.ObjectId;
   publicationId?: Types.ObjectId;
   lastError?: string;
+  lastErrorCode?: number;
+  /** Facebook did not confirm the result: check the Page before sending again */
+  uncertain?: boolean;
+  claimedAt?: Date;
+  attempts?: number;
+  /** Short history of what the publishing worker did with this item (newest last, capped) */
+  log?: Array<{ at: Date; event: string; detail?: string }>;
 }
 
 export interface IPlanItem extends Document {
@@ -220,6 +227,14 @@ const planItemSchema = new Schema<IPlanItem>(
       approvedBy: { type: Schema.Types.ObjectId },
       publicationId: { type: Schema.Types.ObjectId, ref: 'ReelPublication' },
       lastError: { type: String },
+      lastErrorCode: { type: Number },
+      uncertain: { type: Boolean },
+      claimedAt: { type: Date },
+      attempts: { type: Number },
+      log: {
+        type: [{ _id: false, at: { type: Date }, event: { type: String }, detail: { type: String, maxlength: 400 } }],
+        default: undefined,
+      },
     },
   },
   {

@@ -11,6 +11,8 @@ export interface IReelPublication extends Document {
   sourceKey: string;
   /** Creative Lab result this video came from, when chosen by id */
   mediaId?: Types.ObjectId;
+  /** Calendar item that asked for this Reel (scheduled publishing) */
+  planItemId?: Types.ObjectId;
   /** What the person asked for: private draft or public post */
   asDraft: boolean;
   sha256: string;
@@ -42,6 +44,8 @@ const reelSchema = new Schema<IReelPublication>(
     pageId: { type: String, required: true },
     sourceKey: { type: String, required: true },
     mediaId: { type: Schema.Types.ObjectId },
+    /** Calendar item that asked for this Reel (scheduled publishing) */
+    planItemId: { type: Schema.Types.ObjectId, index: true },
     asDraft: { type: Boolean, default: false },
     sha256: { type: String, required: true },
     sizeBytes: { type: Number, required: true },

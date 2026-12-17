@@ -29,6 +29,11 @@ export class PublishingService {
       throw new AppError(404, 'PLAN_ITEM_NOT_FOUND', 'Plan item not found');
     }
 
+    // A calendar item that carries a Facebook Reel is published only by the Reel publisher, after approval of its exact content
+    if (planItem.reel?.mediaId) {
+      throw new AppError(422, 'USE_REEL_PUBLISHER', 'This item carries a Facebook Reel. Reels are published through the Reel publisher, after approval.');
+    }
+
     // 2. Fetch Linked Creative
     if (!planItem.creativeId) {
       throw new AppError(422, 'NO_CREATIVE', 'No creative has been generated for this plan item');
