@@ -8,6 +8,7 @@ import { AppError } from '../../../utils/AppError.js';
 import { MetaConnection } from '../../../models/MetaConnection.js';
 import { IReelPublication, ReelPublication } from '../../../models/ReelPublication.js';
 import { CreativeLabProject, CreativeLabResult } from '../../creativelab/model.js';
+import { CreativeLabReel } from '../../creativelab/studio/model.js';
 import { metaConnectionService } from '../metaConnectionService.js';
 import { assertSafeToStoreRealTokens } from '../tokenSafety.js';
 import { MetaGraphError, ReelStatus } from './graphReelClient.js';
@@ -105,35 +106,46 @@ export class ReelPublishingService {
   /** Generated videos of this client that can be published (no file paths leave the server) */
   async listCandidates(organizationId: string) {
     const projects = await CreativeLabProject.find({ organizationId: new Types.ObjectId(organizationId) }).select('_id name');
+    const ids = projects.map((p) => p._id);
     const names = new Map(projects.map((p) => [String(p._id), p.name]));
-    const results = await CreativeLabResult.find({ projectId: { $in: projects.map((p) => p._id) } }).sort({ createdAt: -1 }).limit(100);
-    const sent = await ReelPublication.find({ organizationId: new Types.ObjectId(organizationId), mediaId: { $in: results.map((r) => r._id) }, state: { $ne: 'FAILED' } }).select('mediaId state');
+    const [results, studio] = await Promise.all([
+      CreativeLabResult.find({ projectId: { $in: ids } }).sort({ createdAt: -1 }).limit(100),
+      CreativeLabReel.find({ projectId: { $in: ids }, status: 'DONE', key: { $exists: true } }).sort({ createdAt: -1 }).limit(100),
+    ]);
+    const all = [
+      ...studio.map((r) => ({ id: r._id as Types.ObjectId, source: 'Video Studio', key: r.key!, title: r.title, projectId: r.projectId, durationSeconds: r.durationSeconds, width: undefined as number | undefined, height: undefined as number | undefined, sizeBytes: r.sizeBytes, aiDisclosure: '', createdAt: r.createdAt })),
+      ...results.map((r) => ({ id: r._id as Types.ObjectId, source: 'Generated result', key: r.key, title: r.title, projectId: r.projectId, durationSeconds: r.durationSeconds, width: r.width, height: r.height, sizeBytes: r.sizeBytes, aiDisclosure: r.aiDisclosure, createdAt: r.createdAt })),
+    ].filter((m) => m.key.toLowerCase().endsWith('.mp4'));
+    const sent = await ReelPublication.find({ organizationId: new Types.ObjectId(organizationId), mediaId: { $in: all.map((m) => m.id) }, state: { $ne: 'FAILED' } }).select('mediaId state');
     const sentState = new Map(sent.map((s) => [String(s.mediaId), s.state]));
-    return results
-      .filter((r) => r.key.toLowerCase().endsWith('.mp4'))
-      .map((r) => ({
-        id: String(r._id),
-        title: r.title,
-        projectName: names.get(String(r.projectId)) || '',
-        durationSeconds: r.durationSeconds,
-        width: r.width,
-        height: r.height,
-        sizeBytes: r.sizeBytes,
-        aiDisclosure: r.aiDisclosure,
-        createdAt: r.createdAt,
-        previewUrl: `/storage/${r.key}`,
-        alreadySent: sentState.get(String(r._id)) || null,
+    return all
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+      .map((m) => ({
+        id: String(m.id),
+        source: m.source,
+        title: m.title,
+        projectName: names.get(String(m.projectId)) || '',
+        durationSeconds: m.durationSeconds,
+        width: m.width,
+        height: m.height,
+        sizeBytes: m.sizeBytes,
+        aiDisclosure: m.aiDisclosure,
+        createdAt: m.createdAt,
+        previewUrl: `/storage/${m.key}`,
+        alreadySent: sentState.get(String(m.id)) || null,
       }));
   }
 
   private async resolveMedia(organizationId: string, input: PublishReelInput) {
     if (input.mediaId) {
       if (!Types.ObjectId.isValid(input.mediaId)) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');
-      const result = await CreativeLabResult.findById(input.mediaId);
-      const project = result ? await CreativeLabProject.findById(result.projectId).select('organizationId') : null;
+      const found =
+        (await CreativeLabResult.findById(input.mediaId)) ||
+        (await CreativeLabReel.findOne({ _id: input.mediaId, status: 'DONE', key: { $exists: true } }));
+      const project = found ? await CreativeLabProject.findById(found.projectId).select('organizationId') : null;
       // Someone else's video answers "not found" so its existence is not revealed
-      if (!result || !project || String(project.organizationId) !== organizationId) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');
-      return { key: result.key, mediaId: result._id as Types.ObjectId, title: result.title };
+      if (!found || !found.key || !project || String(project.organizationId) !== organizationId) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');
+      return { key: found.key, mediaId: found._id as Types.ObjectId, title: found.title };
     }
     if (input.sourceKey) return { key: input.sourceKey, mediaId: undefined, title: undefined };
     throw new AppError(422, 'MEDIA_REQUIRED', 'Choose a video to publish.');

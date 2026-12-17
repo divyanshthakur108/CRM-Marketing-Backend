@@ -50,7 +50,9 @@ export class MockReelClient implements ReelClient {
   async status(): Promise<ReelStatus> {
     const i = Math.min(this.calls.status, this.statusSequence.length - 1);
     this.calls.status++;
-    return this.statusSequence[i];
+    const s = this.statusSequence[i];
+    // A draft request stays a draft, like the real thing
+    return this.lastFinish.state === 'DRAFT' && s.publishStatus === 'published' ? { ...s, publishStatus: 'draft' } : s;
   }
 }
 

@@ -18,6 +18,14 @@ import { Creative } from '../models/Creative.js';
 import { Approval } from '../models/Approval.js';
 import { Campaign } from '../models/Campaign.js';
 import bcrypt from 'bcryptjs';
+import fs from 'fs';
+import path from 'path';
+import { MetaConnection } from '../models/MetaConnection.js';
+import { CreativeLabProject, CreativeLabResult } from '../modules/creativelab/model.js';
+import { encryptToken } from '../utils/crypto.js';
+import { CreativeLabAsset } from '../modules/creativelab/model.js';
+import { CreativeLabReel } from '../modules/creativelab/studio/model.js';
+import { mockReelClient } from '../modules/meta/reels/mockReelClient.js';
 import { logger } from '../config/logger.js';
 
 async function bootstrap() {
@@ -317,6 +325,100 @@ async function bootstrap() {
       consentSource: 'test',
     });
     logger.info('Second client (Beacon Heights Developers) seeded for isolation checks.');
+  }
+
+  // 14. Reel publishing demo data (only when AUDIT_REELS=1): a simulated connected Facebook Page and two
+  // fake generated videos, so the publish screens can be tried without Facebook. AUDIT_REEL_MP4 = ';'-separated sample files.
+  if (process.env.AUDIT_REELS === '1') {
+    process.env.META_REEL_PUBLISH_ENABLED = 'true';
+    await MetaConnection.create({
+      organizationId: org._id,
+      facebookPage: { pageId: 'MOCK_PAGE_1', pageName: 'Apex Luxury Estates (test Page)', accessToken: encryptToken('FAKE_TEST_PAGE_TOKEN'), connected: true },
+      tokenExpiresAt: new Date(Date.now() + 50 * 24 * 3600 * 1000),
+      systemUserActive: true,
+    });
+    const project = await CreativeLabProject.create({ name: 'Skyline Crown Residences', organizationId: org._id, createdBy: new mongoose.Types.ObjectId() });
+    const samples = (process.env.AUDIT_REEL_MP4 || '').split(';').filter(Boolean);
+    const folder = path.resolve(process.cwd(), 'storage', `org_${org._id}`, 'creative-lab', 'results');
+    fs.mkdirSync(folder, { recursive: true });
+    for (let i = 0; i < samples.length; i++) {
+      const name = `demo-reel-${i + 1}.mp4`;
+      fs.copyFileSync(samples[i], path.join(folder, name));
+      const key = `org_${org._id}/creative-lab/results/${name}`;
+      await CreativeLabResult.create({
+        projectId: project._id,
+        title: i === 0 ? 'Skyline Crown - Tower walkthrough' : 'Skyline Crown - Amenities teaser',
+        key,
+        url: `/storage/${key}`,
+        filename: name,
+        sizeBytes: fs.statSync(samples[i]).size,
+        sha256: `demo-hash-${i}`,
+        width: 1080,
+        height: 1920,
+        durationSeconds: i === 0 ? 6 : 5,
+        aiDisclosure: i === 0 ? 'AI voice-over' : '',
+        verdict: 'USE',
+      });
+    }
+    // a finished Video Studio reel (3rd sample file), shown on the studio's "Generate" step
+    if (samples[2]) {
+      const sname = 'studio-reel-1.mp4';
+      const sfolder = path.resolve(process.cwd(), 'storage', `org_${org._id}`, 'creative-lab', 'reels');
+      fs.mkdirSync(sfolder, { recursive: true });
+      fs.copyFileSync(samples[2], path.join(sfolder, sname));
+      const skey = `org_${org._id}/creative-lab/reels/${sname}`;
+      await CreativeLabReel.create({
+        organizationId: org._id,
+        projectId: project._id,
+        createdBy: new mongoose.Types.ObjectId(),
+        title: 'Skyline Crown - Studio reel',
+        template: 'dark-gold',
+        scenes: [],
+        captions: true,
+        status: 'DONE',
+        progress: 100,
+        key: skey,
+        url: `/storage/${skey}`,
+        durationSeconds: 4,
+        sizeBytes: fs.statSync(samples[2]).size,
+        notes: ['Made in Video Studio (test data)'],
+      });
+    }
+    // one analysed photo-like asset so the Video Studio steps can be walked through in a browser (fake data)
+    {
+      const aname = 'demo-asset-1.mp4';
+      const afolder = path.resolve(process.cwd(), 'storage', `org_${org._id}`, 'creative-lab', 'assets');
+      fs.mkdirSync(afolder, { recursive: true });
+      fs.copyFileSync(samples[0], path.join(afolder, aname));
+      const akey = `org_${org._id}/creative-lab/assets/${aname}`;
+      await CreativeLabAsset.create({
+        projectId: project._id,
+        createdBy: new mongoose.Types.ObjectId(),
+        kind: 'video',
+        key: akey,
+        url: `/storage/${akey}`,
+        filename: aname,
+        mimeType: 'video/mp4',
+        sizeBytes: fs.statSync(samples[0]).size,
+        sha256: 'demo-asset-hash-1',
+        status: 'DONE',
+        knowledge: { summary: 'Test clip (fake data)' },
+      });
+    }
+    if (process.env.AUDIT_REELS_FAIL_FIRST === '1') {
+      // First publish ends with "no clear answer from Facebook", to try the safe retry screens
+      mockReelClient.failAt = 'finish';
+      mockReelClient.failKind = 'network';
+      const realFinish = mockReelClient.finish.bind(mockReelClient);
+      mockReelClient.finish = async (...a: Parameters<typeof realFinish>) => {
+        try {
+          return await realFinish(...a);
+        } finally {
+          mockReelClient.failAt = null;
+        }
+      };
+    }
+    logger.info('Reel demo data seeded (simulated Facebook Page, 2 fake videos).');
   }
 
   // Test sessions without typing passwords: when AUDIT_TOKEN_DIR is set, one refresh token per test
