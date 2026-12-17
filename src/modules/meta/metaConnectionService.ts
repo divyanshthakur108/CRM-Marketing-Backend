@@ -83,6 +83,7 @@ export class MetaConnectionService {
             connected: true,
           },
           systemUserActive: true,
+          reconnectRequired: false,
           tokenExpiresAt: result.tokenExpiry || new Date(Date.now() + 60 * 24 * 3600 * 1000),
         },
       },
@@ -145,6 +146,9 @@ export class MetaConnectionService {
       },
       systemUserActive: conn.systemUserActive,
       tokenExpiresAt: conn.tokenExpiresAt,
+      tokenExpired: Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
+      reconnectRequired: Boolean(conn.reconnectRequired) || Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
+      reelsEnabled: /^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || ''),
       disclaimer:
         'Live Meta Marketing API publishing requires Meta App Review and verified business permissions. Active in Mock Mode for development & simulation.',
     };

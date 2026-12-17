@@ -7,6 +7,7 @@ import { logger } from '../../../config/logger.js';
 import { AppError } from '../../../utils/AppError.js';
 import { MetaConnection } from '../../../models/MetaConnection.js';
 import { IReelPublication, ReelPublication } from '../../../models/ReelPublication.js';
+import { CreativeLabProject, CreativeLabResult } from '../../creativelab/model.js';
 import { metaConnectionService } from '../metaConnectionService.js';
 import { assertSafeToStoreRealTokens } from '../tokenSafety.js';
 import { MetaGraphError, ReelStatus } from './graphReelClient.js';
@@ -15,8 +16,10 @@ import { getReelClient } from './reelClient.js';
 const MAX_REEL_BYTES = 1024 * 1024 * 1024; // 1 GB safety cap
 
 export interface PublishReelInput {
-  /** Path of the MP4 inside the storage folder, e.g. "creative-lab/results/reel.mp4" */
-  sourceKey: string;
+  /** Preferred: id of a generated video (Creative Lab result). The server finds the file, the client never sends a path. */
+  mediaId?: string;
+  /** Developer/testing only: path of an MP4 inside the storage folder */
+  sourceKey?: string;
   caption: string;
   title?: string;
   /** true = save as a private draft on the Page instead of publishing publicly */
@@ -25,6 +28,8 @@ export interface PublishReelInput {
   /** Must be true: the person clicked "I approve publishing this video" */
   confirmPublish: boolean;
 }
+
+type Step = NonNullable<IReelPublication['failedStep']>;
 
 function storageRoot(): string {
   return path.resolve(process.cwd(), 'storage');
@@ -69,12 +74,71 @@ function assertPageAllowed(pageId: string): void {
   }
 }
 
+function assertEnabled(): void {
+  if (!/^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || '')) {
+    throw new AppError(403, 'REEL_PUBLISHING_DISABLED', 'Reel publishing is switched off. Set META_REEL_PUBLISH_ENABLED=true to allow it.');
+  }
+}
+
 function describeError(err: unknown): { message: string; code?: number } {
   if (err instanceof MetaGraphError) return { message: err.message, code: err.code };
   return { message: err instanceof Error ? err.message : 'Reel publishing failed' };
 }
 
+/**
+ * Did Facebook clearly say no? Only then is it safe to treat the attempt as "not posted".
+ * A timeout, dropped connection, 5xx or Meta's "unknown error" (1, 2) could still have gone through.
+ */
+export function isDefiniteRejection(err: unknown): boolean {
+  if (!(err instanceof MetaGraphError)) return false;
+  if ((err.httpStatus ?? 0) >= 500) return false;
+  return err.code !== 1 && err.code !== 2;
+}
+
+/** Token expired / permission removed / app revoked */
+export function needsReconnect(err: unknown): boolean {
+  if (!(err instanceof MetaGraphError)) return false;
+  return err.code === 190 || err.code === 10 || (err.code !== undefined && err.code >= 200 && err.code <= 299);
+}
+
 export class ReelPublishingService {
+  /** Generated videos of this client that can be published (no file paths leave the server) */
+  async listCandidates(organizationId: string) {
+    const projects = await CreativeLabProject.find({ organizationId: new Types.ObjectId(organizationId) }).select('_id name');
+    const names = new Map(projects.map((p) => [String(p._id), p.name]));
+    const results = await CreativeLabResult.find({ projectId: { $in: projects.map((p) => p._id) } }).sort({ createdAt: -1 }).limit(100);
+    const sent = await ReelPublication.find({ organizationId: new Types.ObjectId(organizationId), mediaId: { $in: results.map((r) => r._id) }, state: { $ne: 'FAILED' } }).select('mediaId state');
+    const sentState = new Map(sent.map((s) => [String(s.mediaId), s.state]));
+    return results
+      .filter((r) => r.key.toLowerCase().endsWith('.mp4'))
+      .map((r) => ({
+        id: String(r._id),
+        title: r.title,
+        projectName: names.get(String(r.projectId)) || '',
+        durationSeconds: r.durationSeconds,
+        width: r.width,
+        height: r.height,
+        sizeBytes: r.sizeBytes,
+        aiDisclosure: r.aiDisclosure,
+        createdAt: r.createdAt,
+        previewUrl: `/storage/${r.key}`,
+        alreadySent: sentState.get(String(r._id)) || null,
+      }));
+  }
+
+  private async resolveMedia(organizationId: string, input: PublishReelInput) {
+    if (input.mediaId) {
+      if (!Types.ObjectId.isValid(input.mediaId)) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');
+      const result = await CreativeLabResult.findById(input.mediaId);
+      const project = result ? await CreativeLabProject.findById(result.projectId).select('organizationId') : null;
+      // Someone else's video answers "not found" so its existence is not revealed
+      if (!result || !project || String(project.organizationId) !== organizationId) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');
+      return { key: result.key, mediaId: result._id as Types.ObjectId, title: result.title };
+    }
+    if (input.sourceKey) return { key: input.sourceKey, mediaId: undefined, title: undefined };
+    throw new AppError(422, 'MEDIA_REQUIRED', 'Choose a video to publish.');
+  }
+
   /**
    * Starts a Reel upload. Returns right after the record is saved; the upload runs in the background
    * (`result.done` resolves when it finishes, used by tests).
@@ -84,22 +148,24 @@ export class ReelPublishingService {
     userId: string | undefined,
     input: PublishReelInput
   ): Promise<{ record: IReelPublication; done: Promise<void> }> {
-    if (!/^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || '')) {
-      throw new AppError(403, 'REEL_PUBLISHING_DISABLED', 'Reel publishing is switched off. Set META_REEL_PUBLISH_ENABLED=true to allow it.');
-    }
+    assertEnabled();
     if (input.confirmPublish !== true) {
       throw new AppError(422, 'APPROVAL_REQUIRED', 'Publishing needs explicit approval (confirmPublish: true).');
     }
     assertSafeToStoreRealTokens();
 
     const orgId = new Types.ObjectId(organizationId);
-    const file = resolveReelFile(organizationId, input.sourceKey);
+    const media = await this.resolveMedia(organizationId, input);
+    const file = resolveReelFile(organizationId, media.key);
     const size = fs.statSync(file).size;
     if (size === 0 || size > MAX_REEL_BYTES) throw new AppError(422, 'REEL_BAD_SIZE', 'The video file is empty or too large');
 
     const conn = await MetaConnection.findOne({ organizationId: orgId });
     if (!conn || !conn.facebookPage.connected || !conn.facebookPage.pageId) {
       throw new AppError(422, 'META_PAGE_NOT_CONNECTED', 'Facebook Page is not connected.');
+    }
+    if (conn.reconnectRequired || (conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now())) {
+      throw new AppError(422, 'META_RECONNECT_REQUIRED', 'Facebook access has expired or was removed. Reconnect Facebook first.');
     }
     const pageId = conn.facebookPage.pageId;
     assertPageAllowed(pageId);
@@ -117,11 +183,13 @@ export class ReelPublishingService {
         organizationId: orgId,
         requestedBy: userId ? new Types.ObjectId(userId) : undefined,
         pageId,
-        sourceKey: input.sourceKey,
+        sourceKey: media.key,
+        mediaId: media.mediaId,
+        asDraft: Boolean(input.asDraft),
         sha256,
         sizeBytes: size,
         caption: input.caption,
-        title: input.title,
+        title: input.title || media.title,
         isAiGenerated: Boolean(input.isAiGenerated),
         mode: env.META_ADAPTER === 'meta' ? 'meta' : 'mock',
         state: 'UPLOADING',
@@ -135,33 +203,49 @@ export class ReelPublishingService {
       throw err;
     }
 
-    const done = this.run(record, file, Boolean(input.asDraft)).catch((e) =>
+    const done = this.run(record, file, { resume: false }).catch((e) =>
       logger.error({ reelId: String(record._id), message: describeError(e).message }, 'Reel pipeline crashed')
     );
     return { record, done };
   }
 
-  private async run(record: IReelPublication, file: string, asDraft: boolean): Promise<void> {
+  /**
+   * Sends the file. With `resume`, the Facebook upload session already exists (same video id), so a retry can
+   * never create a second Reel: Facebook ties publishing to that one video id.
+   */
+  private async run(record: IReelPublication, file: string, opts: { resume: boolean; offset?: number; skipUpload?: boolean }): Promise<void> {
+    const resume = opts.resume;
     const client = getReelClient();
-    let step: NonNullable<IReelPublication['failedStep']> = 'START';
+    let step: Step = 'START';
     try {
       const token = await metaConnectionService.getDecryptedPageAccessToken(String(record.organizationId));
-      const { videoId, uploadUrl } = await client.start(record.pageId, token);
-      record.videoId = videoId;
-      await record.save();
+      let uploadUrl = '';
+      let videoId = record.videoId;
+      if (!resume || !videoId) {
+        const started = await client.start(record.pageId, token);
+        videoId = started.videoId;
+        uploadUrl = started.uploadUrl;
+        record.videoId = videoId;
+        await record.save();
+      } else {
+        uploadUrl = `https://rupload.facebook.com/video-upload/${process.env.META_GRAPH_VERSION || 'v27.0'}/${videoId}`;
+      }
 
       step = 'UPLOAD';
-      await client.uploadLocalFile(uploadUrl, token, file);
+      if (!opts.skipUpload) await client.uploadLocalFile(uploadUrl, token, file, opts.offset || 0);
 
       step = 'FINISH';
       await client.finish(record.pageId, token, {
         videoId,
         description: record.caption,
         title: record.title,
-        state: asDraft ? 'DRAFT' : 'PUBLISHED',
+        state: record.asDraft ? 'DRAFT' : 'PUBLISHED',
         isAiGenerated: record.isAiGenerated,
       });
       record.state = 'PROCESSING';
+      record.failedStep = undefined;
+      record.errorMessage = undefined;
+      record.errorCode = undefined;
       await record.save();
       logger.info({ reelId: String(record._id), videoId }, 'Reel submitted to Facebook; waiting for processing');
     } catch (err) {
@@ -169,44 +253,142 @@ export class ReelPublishingService {
     }
   }
 
-  private async fail(record: IReelPublication, step: NonNullable<IReelPublication['failedStep']>, err: unknown): Promise<void> {
+  private async fail(record: IReelPublication, step: Step, err: unknown): Promise<void> {
     const d = describeError(err);
-    record.state = 'FAILED';
     record.failedStep = step;
     record.errorMessage = d.message.slice(0, 500);
     record.errorCode = d.code;
-    record.dedupeKey = undefined; // lets a person retry after fixing the problem
+    if (needsReconnect(err)) {
+      await MetaConnection.updateOne({ organizationId: record.organizationId }, { $set: { reconnectRequired: true } });
+    }
+    if (isDefiniteRejection(err) || (step === 'START' && !record.videoId)) {
+      // Clear refusal (or nothing was created yet): safe to try again from scratch
+      record.state = 'FAILED';
+      record.dedupeKey = undefined;
+    } else {
+      // No clear answer: Facebook may already hold the video. Keep the duplicate lock; the next step is a status check.
+      record.state = 'UNCERTAIN';
+    }
     await record.save();
-    logger.warn({ reelId: String(record._id), step, code: d.code }, 'Reel publishing failed');
+    logger.warn({ reelId: String(record._id), step, code: d.code, state: record.state }, 'Reel publishing did not complete');
+  }
+
+  private async load(organizationId: string, reelId: string): Promise<IReelPublication> {
+    if (!Types.ObjectId.isValid(reelId)) throw new AppError(404, 'REEL_NOT_FOUND', 'Reel not found');
+    const record = await ReelPublication.findOne({ _id: reelId, organizationId: new Types.ObjectId(organizationId) });
+    if (!record) throw new AppError(404, 'REEL_NOT_FOUND', 'Reel not found');
+    return record;
   }
 
   /** Asks Facebook for the current progress and updates the saved record */
   async refreshStatus(organizationId: string, reelId: string): Promise<IReelPublication> {
-    const record = await ReelPublication.findOne({ _id: reelId, organizationId: new Types.ObjectId(organizationId) });
-    if (!record) throw new AppError(404, 'REEL_NOT_FOUND', 'Reel not found');
-    if (record.state !== 'PROCESSING' || !record.videoId) return record;
+    const record = await this.load(organizationId, reelId);
+    if ((record.state !== 'PROCESSING' && record.state !== 'UNCERTAIN') || !record.videoId) return record;
 
     try {
       const token = await metaConnectionService.getDecryptedPageAccessToken(organizationId);
       const s: ReelStatus = await getReelClient().status(record.videoId, token);
-      record.publishStatus = s.publishStatus;
-      if (s.videoStatus === 'error' || s.videoStatus === 'upload_failed' || s.videoStatus === 'expired' || s.publishStatus === 'error') {
-        await this.fail(record, 'PROCESSING', new Error(s.errorMessage || `Facebook reported: ${s.videoStatus}`));
-        return record;
-      }
-      if (s.publishStatus === 'published') {
-        record.state = 'PUBLISHED';
-        record.publishedAt = new Date();
-        record.postUrl = `https://www.facebook.com/reel/${record.videoId}`;
-      } else if (s.publishStatus === 'draft' && s.videoStatus === 'ready') {
-        record.state = 'DRAFT';
-      }
+      this.applyStatus(record, s);
       await record.save();
     } catch (err) {
+      if (needsReconnect(err)) await MetaConnection.updateOne({ organizationId: record.organizationId }, { $set: { reconnectRequired: true } });
       logger.warn({ reelId, message: describeError(err).message }, 'Could not read Reel status');
       throw new AppError(502, 'META_STATUS_FAILED', describeError(err).message);
     }
     return record;
+  }
+
+  private applyStatus(record: IReelPublication, s: ReelStatus): void {
+    record.publishStatus = s.publishStatus;
+    if (s.videoStatus === 'error' || s.videoStatus === 'upload_failed' || s.videoStatus === 'expired' || s.publishStatus === 'error') {
+      record.state = 'FAILED';
+      record.failedStep = 'PROCESSING';
+      record.errorMessage = (s.errorMessage || `Facebook reported: ${s.videoStatus}`).slice(0, 500);
+      record.dedupeKey = undefined;
+    } else if (s.publishStatus === 'published') {
+      record.state = 'PUBLISHED';
+      record.publishedAt = new Date();
+      record.postUrl = `https://www.facebook.com/reel/${record.videoId}`;
+      record.errorMessage = undefined;
+    } else if (s.publishStatus === 'draft' && s.videoStatus === 'ready') {
+      record.state = 'DRAFT';
+      record.errorMessage = undefined;
+    } else if (record.state === 'UNCERTAIN' && (s.publishingPhase === 'in_progress' || s.publishingPhase === 'completed' || s.publishingPhase === 'complete' || s.publishStatus)) {
+      // Facebook shows a publish step under way, so it did get the publish request: adopt it instead of sending again.
+      // (Mere video processing is not proof; a repeat "finish" on the same video id is safe because it cannot make a second Reel.)
+      record.state = 'PROCESSING';
+      record.errorMessage = undefined;
+    }
+  }
+
+  /**
+   * Safe retry. Order matters:
+   *  1. If a Facebook video id exists, ask Facebook first. If it is already processing or published, adopt it and stop.
+   *  2. If Facebook has the session but not a finished upload, continue with the SAME video id (no second Reel possible).
+   *  3. Only a clearly failed attempt (no live video id) starts over, and the unique duplicate lock is taken again.
+   */
+  async retry(organizationId: string, reelId: string): Promise<{ record: IReelPublication; done: Promise<void> }> {
+    assertEnabled();
+    assertSafeToStoreRealTokens();
+    const record = await this.load(organizationId, reelId);
+    const original = record.state;
+    if (record.state !== 'FAILED' && record.state !== 'UNCERTAIN') {
+      throw new AppError(409, 'REEL_NOT_RETRYABLE', `This Reel is ${record.state}; there is nothing to retry.`);
+    }
+    const file = resolveReelFile(organizationId, record.sourceKey);
+    const conn = await MetaConnection.findOne({ organizationId: record.organizationId });
+    if (!conn?.facebookPage.connected) throw new AppError(422, 'META_PAGE_NOT_CONNECTED', 'Facebook Page is not connected.');
+    if (conn.reconnectRequired) throw new AppError(422, 'META_RECONNECT_REQUIRED', 'Reconnect Facebook first.');
+    if (conn.facebookPage.pageId !== record.pageId) throw new AppError(409, 'PAGE_CHANGED', 'The connected Page changed. Send the video again as a new Reel.');
+    assertPageAllowed(record.pageId);
+
+    let resume = false;
+    let offset = 0;
+    let skipUpload = false;
+    if (record.videoId) {
+      let live: ReelStatus | null = null;
+      try {
+        const token = await metaConnectionService.getDecryptedPageAccessToken(organizationId);
+        live = await getReelClient().status(record.videoId, token);
+      } catch (err) {
+        // Only a clear "no such video" lets us treat it as never created. Anything else: stop, resend nothing.
+        if (!isDefiniteRejection(err)) {
+          throw new AppError(502, 'META_STATUS_FAILED', `Could not check Facebook first (${describeError(err).message}). Try again in a moment; nothing was resent.`);
+        }
+      }
+      if (live) {
+        record.state = 'UNCERTAIN'; // lets applyStatus adopt what Facebook already has
+        this.applyStatus(record, live);
+        const now: string = record.state;
+        if (now === 'PROCESSING' || now === 'PUBLISHED' || now === 'DRAFT') {
+          record.dedupeKey = record.dedupeKey || `${organizationId}:${record.pageId}:${record.sha256}`;
+          await record.save();
+          return { record, done: Promise.resolve() };
+        }
+        if (now !== 'FAILED') {
+          // Facebook holds an unfinished upload for this same video id: carry on with it
+          resume = true;
+          skipUpload = live.videoStatus === 'upload_complete';
+          offset = skipUpload ? 0 : live.bytesTransferred || 0;
+        }
+      }
+    }
+
+    // Atomic claim: if two retries arrive together, only one can move the Reel out of its failed/unclear state
+    const lock = `${organizationId}:${record.pageId}:${record.sha256}`;
+    const claimed = await ReelPublication.findOneAndUpdate(
+      { _id: record._id, state: original },
+      resume ? { $set: { state: 'UPLOADING', dedupeKey: lock } } : { $set: { state: 'UPLOADING', dedupeKey: lock }, $unset: { videoId: '' } },
+      { new: true }
+    ).catch((err) => {
+      if ((err as { code?: number }).code === 11000) throw new AppError(409, 'DUPLICATE_REEL', 'This video is already being sent to this Page.');
+      throw err;
+    });
+    if (!claimed) throw new AppError(409, 'REEL_RETRY_IN_PROGRESS', 'This Reel is already being retried.');
+    const done = this.run(claimed, file, { resume, offset, skipUpload }).catch((e) =>
+      logger.error({ reelId: String(claimed._id), message: describeError(e).message }, 'Reel retry crashed')
+    );
+    return { record: claimed, done };
   }
 
   async list(organizationId: string) {

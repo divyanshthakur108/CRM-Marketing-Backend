@@ -20,6 +20,8 @@ export interface IMetaConnection extends Document {
     connected: boolean;
   };
   systemUserActive: boolean;
+  /** Facebook said the token is expired or permissions were removed */
+  reconnectRequired?: boolean;
   tokenExpiresAt?: Date;
   webhookSecret?: string;
   createdAt: Date;
@@ -56,6 +58,7 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
       type: Boolean,
       default: false,
     },
+    reconnectRequired: { type: Boolean, default: false },
     tokenExpiresAt: {
       type: Date,
     },

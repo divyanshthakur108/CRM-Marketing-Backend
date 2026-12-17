@@ -7,7 +7,9 @@ import { AppError } from '../../../utils/AppError.js';
 import { reelPublishingService } from './reelPublishingService.js';
 
 const publishSchema = z.object({
-  sourceKey: z.string().trim().min(1).max(500),
+  mediaId: z.string().trim().length(24).optional(),
+  /** Developer/testing only; the app sends mediaId */
+  sourceKey: z.string().trim().min(1).max(500).optional(),
   caption: z.string().trim().max(2200).default(''),
   title: z.string().trim().max(255).optional(),
   asDraft: z.boolean().default(false),
@@ -35,6 +37,23 @@ reelRouter.post(
 );
 
 reelRouter.get(
+  '/reels/candidates',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => {
+    return sendSuccess(res, await reelPublishingService.listCandidates(orgOf(req)));
+  })
+);
+
+reelRouter.post(
+  '/reels/:id/retry',
+  authorize('campaigns:create'),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { record } = await reelPublishingService.retry(orgOf(req), req.params.id);
+    return sendSuccess(res, publicView(record), 202, { message: 'Retry started' });
+  })
+);
+
+reelRouter.get(
   '/reels',
   authorize('campaigns:read'),
   asyncHandler(async (req: Request, res: Response) => {
@@ -54,7 +73,7 @@ reelRouter.get(
 
 function publicView(r: {
   _id: unknown; state: string; mode: string; videoId?: string; publishStatus?: string; postUrl?: string;
-  errorMessage?: string; failedStep?: string; sourceKey: string; caption: string; createdAt: Date; publishedAt?: Date;
+  errorMessage?: string; failedStep?: string; mediaId?: unknown; asDraft?: boolean; title?: string; caption: string; createdAt: Date; publishedAt?: Date;
 }) {
   return {
     id: String(r._id),
@@ -65,7 +84,9 @@ function publicView(r: {
     postUrl: r.postUrl,
     errorMessage: r.errorMessage,
     failedStep: r.failedStep,
-    sourceKey: r.sourceKey,
+    mediaId: r.mediaId ? String(r.mediaId) : undefined,
+    asDraft: r.asDraft,
+    title: r.title,
     caption: r.caption,
     createdAt: r.createdAt,
     publishedAt: r.publishedAt,
