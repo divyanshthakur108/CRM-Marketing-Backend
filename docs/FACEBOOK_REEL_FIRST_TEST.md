@@ -1,5 +1,7 @@
 # Facebook Reel: first real test (test Page only)
 
+> **Result (reported by the owner, December 2026): Test A PASSED.** Page Realcrm API (1591353004055106), Facebook video id 2317933528781653, 1080x1920, 33.5 s, 27.1 MB, upload successful, processing Ready, state Draft. Do not upload this video again. Not yet confirmed: where the draft shows in Facebook and who can see it. Test B (through the app) is not done.
+
 Nothing in this file publishes anything by itself. Every step that talks to Facebook is run by you, on your machine.
 **Never paste a token, App Secret or password into chat, a file, a screenshot or a commit.**
 
