@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { isValidTimeOfDay, isValidTimeZone } from '../../utils/zonedTime.js';
+
+const timeOfDay = z.string().refine(isValidTimeOfDay, 'Time must look like HH:mm (24-hour)');
+const timeZone = z.string().refine(isValidTimeZone, 'Unknown time zone');
 
 export const planItemTypeEnum = z.enum([
   'POST_4x5',
@@ -38,8 +42,8 @@ export const createPlanItemSchema = z.object({
   type: planItemTypeEnum,
   channel: planItemChannelEnum.default('BOTH'),
   scheduledDate: z.string().min(1, 'Scheduled date is required'),
-  scheduledTime: z.string().default('18:00'),
-  timezone: z.string().default('Asia/Kolkata'),
+  scheduledTime: timeOfDay.default('18:00'),
+  timezone: timeZone.default('Asia/Kolkata'),
   isPaid: z.boolean().default(false),
   proposedBudget: z.number().min(0).default(0),
   topic: z.string().min(1, 'Topic is required'),
@@ -55,8 +59,8 @@ export const updatePlanItemSchema = z.object({
   type: planItemTypeEnum.optional(),
   channel: planItemChannelEnum.optional(),
   scheduledDate: z.string().optional(),
-  scheduledTime: z.string().optional(),
-  timezone: z.string().optional(),
+  scheduledTime: timeOfDay.optional(),
+  timezone: timeZone.optional(),
   isPaid: z.boolean().optional(),
   proposedBudget: z.number().min(0).optional(),
   topic: z.string().optional(),
@@ -65,19 +69,29 @@ export const updatePlanItemSchema = z.object({
   previewUrl: z.string().optional(),
   targetAudience: z.string().optional(),
   ctaText: z.string().optional(),
-  approvalStatus: z
-    .enum(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CHANGES_REQUESTED'])
-    .optional(),
-  publishStatus: z
-    .enum(['UNSCHEDULED', 'SCHEDULED', 'PUBLISHING', 'PUBLISHED', 'FAILED', 'PAUSED', 'CANCELLED'])
-    .optional(),
+  // approvalStatus and publishStatus are deliberately NOT accepted here: they change only through the
+  // Approvals decision and the pause / resume / cancel actions, never by editing the item.
   version: z.number().optional(), // Optimistic locking
 });
 
+/** Used only by server code (pause / resume / cancel); never parsed from a request */
+export type UpdatePlanItemInternal = UpdatePlanItemInput & {
+  approvalStatus?: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'CHANGES_REQUESTED';
+  publishStatus?: 'UNSCHEDULED' | 'SCHEDULED' | 'PUBLISHING' | 'PUBLISHED' | 'FAILED' | 'PAUSED' | 'CANCELLED';
+};
+
+export const planItemReelSchema = z.object({
+  mediaId: z.string().length(24, 'Choose a video'),
+  caption: z.string().trim().min(1, 'Write a caption').max(2200),
+  hashtags: z.array(z.string().trim().min(1).max(60)).max(30).default([]),
+  aiGenerated: z.boolean().default(true),
+});
+export type PlanItemReelInput = z.infer<typeof planItemReelSchema>;
+
 export const reschedulePlanItemSchema = z.object({
   scheduledDate: z.string().min(1, 'Scheduled date is required'),
-  scheduledTime: z.string().optional(),
-  timezone: z.string().optional().default('Asia/Kolkata'),
+  scheduledTime: timeOfDay.optional(),
+  timezone: timeZone.optional().default('Asia/Kolkata'),
   version: z.number().optional(),
 });
 

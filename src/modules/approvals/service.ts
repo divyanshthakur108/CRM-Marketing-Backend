@@ -5,6 +5,7 @@ import { PlanItem } from '../../models/PlanItem.js';
 import { Project } from '../../models/Project.js';
 import { AppError } from '../../utils/AppError.js';
 import { DecideApprovalInput } from './validation.js';
+import { planReelService } from '../plans/reelPlanning.js';
 
 export class ApprovalService {
   private toObjectId(id: Types.ObjectId | string): Types.ObjectId {
@@ -105,10 +106,15 @@ export class ApprovalService {
     const approval = await Approval.findOne({
       _id: this.toObjectId(approvalId),
       organizationId: orgId,
-    });
+    }).select('+contentHash');
 
     if (!approval) {
       throw AppError.notFound('Approval item not found');
+    }
+
+    // A Reel can only be approved as submitted: refuse a decision on stale content
+    if (input.decision === 'APPROVED') {
+      await planReelService.assertApprovalCurrent(String(orgId), approval);
     }
 
     if (input.decision === 'APPROVED' && input.factChecklist) {
@@ -168,6 +174,7 @@ export class ApprovalService {
         { _id: approval.planItemId, organizationId: orgId },
         { $set: { approvalStatus: newStatus } }
       );
+      await planReelService.applyDecision(String(orgId), approval.planItemId, newStatus, String(userId));
     }
 
     return approval;

@@ -16,9 +16,18 @@ import { parseMonthParam } from '../budget/validation.js';
 import {
   GeneratePlanInput,
   CreatePlanItemInput,
-  UpdatePlanItemInput,
+  UpdatePlanItemInternal,
   ReschedulePlanItemInput,
 } from './validation.js';
+import { computeScheduledAt, dayFromInput, zonedDateTimeToUtc } from '../../utils/zonedTime.js';
+import {
+  REEL_SELECT,
+  hasReel,
+  isReelApproved,
+  syncReelApproval,
+  assertNotLocked,
+  supersedePendingApprovals,
+} from './reelPlanning.js';
 import { rollingScheduler } from '../../scheduler/rollingScheduler.js';
 import { jobQueue } from '../../queue/jobQueue.js';
 
@@ -214,7 +223,7 @@ export class PlanService {
         channel,
         scheduledDate,
         scheduledTime: time,
-        scheduledAt: scheduledDate,
+        scheduledAt: computeScheduledAt(scheduledDate, time, timezone),
         timezone,
         version: 1,
         isPaid,
@@ -313,9 +322,7 @@ export class PlanService {
     }
 
     const scheduledDate = new Date(data.scheduledDate);
-    const [hours, minutes] = (data.scheduledTime || '18:00').split(':').map(Number);
-    const scheduledAt = new Date(scheduledDate);
-    scheduledAt.setHours(hours || 18, minutes || 0, 0, 0);
+    const scheduledAt = zonedDateTimeToUtc(dayFromInput(data.scheduledDate), data.scheduledTime || '18:00', data.timezone || 'Asia/Kolkata');
 
     const item = new PlanItem({
       organizationId: orgId,
@@ -354,10 +361,10 @@ export class PlanService {
   async updatePlanItem(
     organizationId: Types.ObjectId | string,
     itemId: string,
-    data: UpdatePlanItemInput
+    data: UpdatePlanItemInternal
   ) {
     const orgId = this.toObjectId(organizationId);
-    const item = await PlanItem.findOne({ _id: this.toObjectId(itemId), organizationId: orgId });
+    const item = await PlanItem.findOne({ _id: this.toObjectId(itemId), organizationId: orgId }).select(REEL_SELECT);
     if (!item) throw AppError.notFound('Plan item not found');
 
     // Optimistic concurrency check
@@ -379,18 +386,33 @@ export class PlanService {
     if (data.ctaText !== undefined) item.ctaText = data.ctaText;
     if (data.isPaid !== undefined) item.isPaid = data.isPaid;
     if (data.proposedBudget !== undefined) item.proposedBudget = data.proposedBudget;
+    // Server-side callers only (pause / resume / cancel). A request body can never reach these two lines.
     if (data.approvalStatus !== undefined) item.approvalStatus = data.approvalStatus as ApprovalStatus;
-    if (data.publishStatus !== undefined) item.publishStatus = data.publishStatus as PublishStatus;
+    if (data.publishStatus !== undefined) {
+      if (hasReel(item)) {
+        if (['PAUSED', 'CANCELLED'].includes(data.publishStatus) && item.publishStatus === 'PUBLISHING') {
+          throw AppError.conflict('This Reel is being sent to Facebook right now, so it cannot be paused or cancelled.', 'REEL_IN_PROGRESS');
+        }
+        if (data.publishStatus === 'SCHEDULED' && !isReelApproved(item)) {
+          throw new AppError(422, 'REEL_NOT_APPROVED', 'This Reel needs an approval of its current video, caption, Page and time before it can be scheduled.');
+        }
+      }
+      item.publishStatus = data.publishStatus as PublishStatus;
+    }
 
     if (data.scheduledDate || data.scheduledTime || data.timezone) {
+      assertNotLocked(item, 'publishing time');
       if (data.scheduledDate) item.scheduledDate = new Date(data.scheduledDate);
       if (data.scheduledTime) item.scheduledTime = data.scheduledTime;
       if (data.timezone) item.timezone = data.timezone;
 
-      const [hours, minutes] = (item.scheduledTime || '18:00').split(':').map(Number);
-      const scheduledAt = new Date(item.scheduledDate);
-      scheduledAt.setHours(hours || 18, minutes || 0, 0, 0);
-      item.scheduledAt = scheduledAt;
+      const day = data.scheduledDate ? dayFromInput(data.scheduledDate) : dayFromInput(item.scheduledDate.toISOString());
+      item.scheduledAt = zonedDateTimeToUtc(day, item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
+    }
+
+    // Changing the time of an approved Reel withdraws the approval
+    if (syncReelApproval(item)) {
+      await supersedePendingApprovals(orgId, item._id, 'The publishing time changed after this was submitted. Please submit it again.');
     }
 
     item.version += 1;
@@ -432,8 +454,9 @@ export class PlanService {
     data: ReschedulePlanItemInput
   ) {
     const orgId = this.toObjectId(organizationId);
-    const item = await PlanItem.findOne({ _id: this.toObjectId(itemId), organizationId: orgId });
+    const item = await PlanItem.findOne({ _id: this.toObjectId(itemId), organizationId: orgId }).select(REEL_SELECT);
     if (!item) throw AppError.notFound('Plan item not found');
+    assertNotLocked(item, 'publishing time');
 
     if (data.version !== undefined && item.version !== data.version) {
       throw AppError.conflict(
@@ -446,12 +469,13 @@ export class PlanService {
     if (data.scheduledTime) item.scheduledTime = data.scheduledTime;
     if (data.timezone) item.timezone = data.timezone;
 
-    const [hours, minutes] = (item.scheduledTime || '18:00').split(':').map(Number);
-    const scheduledAt = new Date(item.scheduledDate);
-    scheduledAt.setHours(hours || 18, minutes || 0, 0, 0);
-    item.scheduledAt = scheduledAt;
+    item.scheduledAt = zonedDateTimeToUtc(dayFromInput(data.scheduledDate), item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
 
-    if (item.publishStatus === 'UNSCHEDULED') {
+    // A moved Reel loses its approval; it is scheduled again only after a fresh approval
+    if (syncReelApproval(item)) {
+      await supersedePendingApprovals(orgId, item._id, 'The publishing time changed after this was submitted. Please submit it again.');
+    }
+    if (item.publishStatus === 'UNSCHEDULED' && (!hasReel(item) || isReelApproved(item))) {
       item.publishStatus = 'SCHEDULED';
     }
 
@@ -522,7 +546,7 @@ export class PlanService {
     await plan.save();
 
     await PlanItem.updateMany(
-      { organizationId: orgId, planId: plan._id },
+      { organizationId: orgId, planId: plan._id, 'reel.mediaId': { $exists: false } },
       { $set: { approvalStatus: 'PENDING_APPROVAL' } }
     );
 
@@ -572,7 +596,8 @@ export class PlanService {
     await plan.save();
 
     await PlanItem.updateMany(
-      { organizationId: orgId, planId: plan._id },
+      // Reel items are never approved by a plan-level click: each needs its own approval of the exact video
+      { organizationId: orgId, planId: plan._id, 'reel.mediaId': { $exists: false } },
       { $set: { approvalStatus: 'APPROVED' } }
     );
 
@@ -630,7 +655,7 @@ export class PlanService {
     await plan.save();
 
     await PlanItem.updateMany(
-      { organizationId: orgId, planId: plan._id },
+      { organizationId: orgId, planId: plan._id, 'reel.mediaId': { $exists: false } },
       { $set: { approvalStatus: 'CHANGES_REQUESTED' } }
     );
 

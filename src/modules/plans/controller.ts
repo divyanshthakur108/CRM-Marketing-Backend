@@ -7,7 +7,9 @@ import {
   reschedulePlanItemSchema,
   approvePlanSchema,
   requestChangesSchema,
+  planItemReelSchema,
 } from './validation.js';
+import { planReelService } from './reelPlanning.js';
 import { AppError } from '../../utils/AppError.js';
 
 export class PlanController {
@@ -158,6 +160,29 @@ export class PlanController {
       success: true,
       data: item,
     });
+  }
+
+  async setPlanItemReel(req: Request, res: Response): Promise<void> {
+    const orgId = this.getOrgId(req);
+    if (!orgId) throw AppError.unauthorized('Organization context required');
+    const validated = planItemReelSchema.parse(req.body);
+    const item = await planReelService.setReel(orgId, req.params.id, validated);
+    res.status(200).json({ success: true, data: item });
+  }
+
+  async clearPlanItemReel(req: Request, res: Response): Promise<void> {
+    const orgId = this.getOrgId(req);
+    if (!orgId) throw AppError.unauthorized('Organization context required');
+    const item = await planReelService.clearReel(orgId, req.params.id);
+    res.status(200).json({ success: true, data: item });
+  }
+
+  async requestPlanItemReelApproval(req: Request, res: Response): Promise<void> {
+    const orgId = this.getOrgId(req);
+    const userId = req.user?.userId;
+    if (!orgId || !userId) throw AppError.unauthorized('Organization context required');
+    const result = await planReelService.requestApproval(orgId, req.params.id, req.user?.email || 'User', userId);
+    res.status(200).json({ success: true, data: result.item, meta: { approvalId: result.approvalId, message: 'Sent for approval' } });
   }
 
   async reschedulePlanItem(req: Request, res: Response): Promise<void> {

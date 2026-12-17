@@ -136,6 +136,11 @@ export class ReelPublishingService {
       }));
   }
 
+  /** A generated video that belongs to this client, by secure id (another client's id answers "not found") */
+  async resolveOwnedMedia(organizationId: string, mediaId: string) {
+    return this.resolveMedia(organizationId, { mediaId } as PublishReelInput);
+  }
+
   private async resolveMedia(organizationId: string, input: PublishReelInput) {
     if (input.mediaId) {
       if (!Types.ObjectId.isValid(input.mediaId)) throw new AppError(404, 'MEDIA_NOT_FOUND', 'Video not found');

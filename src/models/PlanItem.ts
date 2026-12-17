@@ -36,6 +36,24 @@ export type PublishStatus =
   | 'PAUSED'
   | 'CANCELLED';
 
+/** Facebook Reel attached to a calendar item. The video is a secure media id, never a file path. */
+export interface IPlanItemReel {
+  mediaId?: Types.ObjectId;
+  mediaKey?: string;
+  mediaTitle?: string;
+  caption?: string;
+  hashtags?: string[];
+  aiGenerated?: boolean;
+  /** Destination Facebook Page, copied from the client's own connection when the Reel is attached */
+  pageId?: string;
+  /** Set only when an approver approves exactly this content; cleared by any change */
+  approvedHash?: string;
+  approvedAt?: Date;
+  approvedBy?: Types.ObjectId;
+  publicationId?: Types.ObjectId;
+  lastError?: string;
+}
+
 export interface IPlanItem extends Document {
   organizationId: Types.ObjectId;
   planId: Types.ObjectId;
@@ -61,6 +79,7 @@ export interface IPlanItem extends Document {
   publishStatus: PublishStatus;
   creativeId?: Types.ObjectId;
   externalPostId?: string;
+  reel?: IPlanItemReel;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -187,6 +206,20 @@ const planItemSchema = new Schema<IPlanItem>(
     externalPostId: {
       type: String,
       trim: true,
+    },
+    reel: {
+      mediaId: { type: Schema.Types.ObjectId },
+      mediaKey: { type: String, select: false },
+      mediaTitle: { type: String },
+      caption: { type: String, maxlength: 2200 },
+      hashtags: { type: [String], default: undefined },
+      aiGenerated: { type: Boolean },
+      pageId: { type: String },
+      approvedHash: { type: String, select: false },
+      approvedAt: { type: Date },
+      approvedBy: { type: Schema.Types.ObjectId },
+      publicationId: { type: Schema.Types.ObjectId, ref: 'ReelPublication' },
+      lastError: { type: String },
     },
   },
   {

@@ -71,6 +71,24 @@ planItemsRouter.patch(
   asyncHandler((req: Request, res: Response) => planController.updatePlanItem(req, res))
 );
 
+planItemsRouter.put(
+  '/:id/reel',
+  authorize('plans:update'),
+  asyncHandler((req: Request, res: Response) => planController.setPlanItemReel(req, res))
+);
+
+planItemsRouter.delete(
+  '/:id/reel',
+  authorize('plans:update'),
+  asyncHandler((req: Request, res: Response) => planController.clearPlanItemReel(req, res))
+);
+
+planItemsRouter.post(
+  '/:id/reel/request-approval',
+  authorize('plans:update'),
+  asyncHandler((req: Request, res: Response) => planController.requestPlanItemReelApproval(req, res))
+);
+
 planItemsRouter.patch(
   '/:id/reschedule',
   authorize('plans:update'),

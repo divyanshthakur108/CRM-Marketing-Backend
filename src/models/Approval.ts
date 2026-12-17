@@ -23,6 +23,8 @@ export interface IApproval extends Document {
     reraDisclaimerVerified?: boolean;
   };
   comments: IApprovalComment[];
+  /** For Reel approvals: fingerprint of the exact video, caption, Page and time that was put up for approval */
+  contentHash?: string;
   decidedBy?: Types.ObjectId;
   decidedByName?: string;
   decidedAt?: Date;
@@ -84,6 +86,10 @@ const approvalSchema = new Schema<IApproval>(
         createdAt: { type: Date, default: Date.now },
       },
     ],
+    contentHash: {
+      type: String,
+      select: false,
+    },
     decidedBy: {
       type: Schema.Types.ObjectId,
       ref: 'User',
