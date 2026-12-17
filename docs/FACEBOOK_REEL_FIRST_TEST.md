@@ -14,7 +14,7 @@ All Facebook work is on the local branch `feature/facebook-reels`, checked out i
 | Steps | start (`POST /{page-id}/video_reels`, `upload_phase=start`) -> upload to the `upload_url` (header `Authorization: OAuth <Page token>`, `offset`, `file_size`) -> check status -> finish (`upload_phase=finish`, `video_state`) |
 | `video_state` | `DRAFT`, `SCHEDULED`, `PUBLISHED`. Scheduled needs `scheduled_publish_time` 10 minutes to 29 days ahead (not built yet) |
 | Permissions | Page token from a user who can create content on the Page; login permissions `pages_show_list`, `pages_read_engagement`, `pages_manage_posts` |
-| Video | MP4, 9:16, at least 540x960 (1080x1920 best), 24-60 fps, 3-90 seconds, H.264/H.265, AAC-LC 48 kHz stereo; closed GOP 2-5 s is recommended |
+| Video | MP4, 9:16, at least 540x960 (1080x1920 best), 24-60 fps, 3-90 seconds, H.264, AAC audio (the exact audio and keyframe settings are not in the pages checked this session; the format checker only warns on them) |
 | Limit | 30 API-published Reels per Page per 24 hours |
 | API version | `v27.0` in the current examples (the code uses it; change with `META_GRAPH_VERSION`) |
 | **Not stated by Meta** | where an API **draft** shows up (Business Suite? Page Reels drafts?), whether a draft can be published later through the API, whether drafts expire, whether a Development-mode app may publish, and how to get a non-expiring Page token |
@@ -27,7 +27,7 @@ So: the first test uses `DRAFT`, and we confirm with our own eyes where it appea
 
 Checked with ffprobe (read-only) and with the project's own format checker:
 H.264 High, 1080x1920 (9:16), 30 fps progressive, 33.5 s, 27 MB, AAC-LC 48 kHz stereo, MP4. **All Facebook rules pass.**
-One soft note: the video has a keyframe every 3-8 s (Meta recommends 2-5 s). It is a recommendation, not a rule; only if Facebook processes it badly would we re-encode a copy.
+Keyframes are every 3-8 s. I could not confirm a Meta rule about this, so it is only a thing to watch: if Facebook processes the video badly, we re-encode a copy.
 Before you send it, look at it yourself and confirm it is fine to appear on the test Page. It was made with AI voice/scenes, so the test uses `--ai` (adds Facebook's "AI-generated" label).
 
 ## 3. Credentials: what, where
