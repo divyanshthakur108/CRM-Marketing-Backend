@@ -1,6 +1,7 @@
 // Must stay first: the E2E test server never uses real credentials or the internet
 import '../utils/testIsolation.js';
 import mongoose from 'mongoose';
+import express from 'express';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from '../app.js';
 import { initAllIndexes } from '../models/initIndexes.js';
@@ -26,6 +27,7 @@ import { encryptToken } from '../utils/crypto.js';
 import { CreativeLabAsset } from '../modules/creativelab/model.js';
 import { CreativeLabReel } from '../modules/creativelab/studio/model.js';
 import { mockReelClient } from '../modules/meta/reels/mockReelClient.js';
+import { ReelScheduler } from '../modules/meta/reels/reelScheduler.js';
 import { logger } from '../config/logger.js';
 
 async function bootstrap() {
@@ -421,6 +423,42 @@ async function bootstrap() {
     logger.info('Reel demo data seeded (simulated Facebook Page, 2 fake videos).');
   }
 
+  // 15. Calendar Reel demo (only when AUDIT_REELS=1): a few Reel items in different states, and a TEST-ONLY clock
+  // so the automatic worker can be watched without waiting. The worker here talks to the simulated Facebook only.
+  let reelClockOffsetMs = 0;
+  if (process.env.AUDIT_REELS === '1') {
+    process.env.META_REEL_SCHEDULER_ENABLED = 'true';
+    process.env.META_REEL_ALLOWED_PAGE_IDS = 'MOCK_PAGE_1';
+    const dec = await Plan.create({ organizationId: org._id, month: 12, year: 2026, cycleName: 'December 2026 Reels', status: 'DRAFT', version: 1 });
+    const seed = (title: string, day: number, publishStatus: string, approvalStatus: string, extra: Record<string, unknown> = {}) => ({
+      organizationId: org._id, planId: dec._id, projectId: project._id, title, type: 'REEL_9x16', channel: 'FACEBOOK', topic: 'Reel', creativeBrief: 'Reel',
+      scheduledDate: new Date(`2026-12-${String(day).padStart(2, '0')}T00:00:00.000Z`), scheduledTime: '18:00', scheduledAt: new Date(`2026-12-${String(day).padStart(2, '0')}T12:30:00.000Z`),
+      publishStatus, approvalStatus, status: publishStatus, version: 1, ...extra,
+    });
+    const reelBase = { mediaId: String(new mongoose.Types.ObjectId()), mediaTitle: 'Skyline Crown - Tower walkthrough', caption: 'Seeded example', hashtags: ['Mohali'], aiGenerated: true, pageId: 'MOCK_PAGE_1' };
+    await PlanItem.insertMany([
+      seed('Tower walkthrough (published)', 12, 'PUBLISHED', 'APPROVED', { reel: reelBase }),
+      seed('Amenities teaser (failed)', 14, 'FAILED', 'APPROVED', { reel: { ...reelBase, lastError: 'Facebook rejected the video: the Page connection has expired. Reconnect Facebook, then send it for approval again.', lastErrorCode: 190 } }),
+      seed('Sunset clip (paused)', 21, 'PAUSED', 'APPROVED', { reel: reelBase }),
+      seed('Old teaser (cancelled)', 23, 'CANCELLED', 'APPROVED', { reel: reelBase }),
+    ]);
+    await Plan.updateOne({ _id: dec._id }, { itemsCount: 4 });
+    const testScheduler = new ReelScheduler({
+      now: () => new Date(Date.now() + reelClockOffsetMs),
+      formatCheck: async () => ({ ok: true, problems: [], warnings: [], summary: 'test format check (simulated)' }),
+    });
+    (globalThis as { __reelTest?: unknown }).__reelTest = {
+      advance: async (minutes: number) => {
+        reelClockOffsetMs += minutes * 60000;
+        const first = await testScheduler.tick();
+        await testScheduler.drain();
+        const second = await testScheduler.tick(); // second pass picks up the finished upload
+        await testScheduler.drain();
+        return { first, second, clock: new Date(Date.now() + reelClockOffsetMs).toISOString() };
+      },
+    };
+  }
+
   // Test sessions without typing passwords: when AUDIT_TOKEN_DIR is set, one refresh token per test
   // user is written there (files are named after the role). Only valid against this in-memory database.
   if (process.env.AUDIT_TOKEN_DIR) {
@@ -447,7 +485,15 @@ async function bootstrap() {
   }
 
   // Start Express HTTP Server (this computer only)
-  const app = createApp();
+  const app = express();
+  if (process.env.AUDIT_REELS === '1') {
+    // TEST ONLY (this in-memory server, this computer only): move the worker's clock forward and run it once
+    app.post('/__test/reel-clock', express.json(), async (req, res) => {
+      const t = (globalThis as { __reelTest?: { advance: (m: number) => Promise<unknown> } }).__reelTest;
+      res.json({ ok: true, result: await t!.advance(Number(req.body?.minutes) || 0) });
+    });
+  }
+  app.use(createApp());
   const port = process.env.PORT || 5000;
   app.listen(Number(port), '127.0.0.1', () => {
     logger.info(`E2E Backend running on port ${port} with connected in-memory MongoDB.`);

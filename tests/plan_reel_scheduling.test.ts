@@ -109,8 +109,8 @@ describe('Reel on calendar items: approval rules, isolation (simulated Facebook,
   const submit = (token: string, item: string) => request(app).post(`/api/v1/plan-items/${item}/reel/request-approval`).set(auth(token));
   const reload = (id: string) => PlanItem.findById(id).select(REEL_SELECT) as any;
   const pendingApproval = async () => (await Approval.findOne({ organizationId: orgA, planItemId: itemA, status: 'PENDING' }))!;
-  const decide = (token: string, id: string, decision: string) =>
-    request(app).post(`/api/v1/approvals/${id}/decide`).set(auth(token)).send({ decision, factChecklist: { priceVerified: true, bedroomsVerified: true, amenitiesVerified: true, ctaVerified: true, reraDisclaimerVerified: true } });
+  const decide = (token: string, id: string, decision: string, feedback = decision === 'CHANGES_REQUESTED' ? 'Please change the caption' : undefined) =>
+    request(app).post(`/api/v1/approvals/${id}/decide`).set(auth(token)).send({ decision, feedback, factChecklist: { priceVerified: true, bedroomsVerified: true, amenitiesVerified: true, ctaVerified: true, reraDisclaimerVerified: true } });
 
   // a fully approved and scheduled Reel, used by the "changes withdraw approval" tests
   async function approvedReel() {
