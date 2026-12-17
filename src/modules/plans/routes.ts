@@ -77,6 +77,12 @@ planItemsRouter.post(
   asyncHandler((req: Request, res: Response) => planController.scheduleReel(req, res))
 );
 
+planItemsRouter.post(
+  '/:id/reel/recover',
+  authorize('plans:update'),
+  asyncHandler((req: Request, res: Response) => planController.recoverPlanItemReel(req, res))
+);
+
 planItemsRouter.put(
   '/:id/reel',
   authorize('plans:update'),

@@ -9,6 +9,7 @@ import {
   requestChangesSchema,
   planItemReelSchema,
   scheduleReelSchema,
+  recoverReelSchema,
 } from './validation.js';
 import { planReelService } from './reelPlanning.js';
 import { AppError } from '../../utils/AppError.js';
@@ -177,6 +178,14 @@ export class PlanController {
     const validated = scheduleReelSchema.parse(req.body);
     const item = await planReelService.scheduleFromVideo(orgId, validated);
     res.status(201).json({ success: true, data: item, meta: { message: 'Added to the calendar' } });
+  }
+
+  async recoverPlanItemReel(req: Request, res: Response): Promise<void> {
+    const orgId = this.getOrgId(req);
+    if (!orgId) throw AppError.unauthorized('Organization context required');
+    const validated = recoverReelSchema.parse(req.body);
+    const item = await planReelService.recover(orgId, req.params.id, validated, req.user?.email || 'User');
+    res.status(200).json({ success: true, data: item, meta: { message: 'New time saved. Send it for approval again.' } });
   }
 
   async clearPlanItemReel(req: Request, res: Response): Promise<void> {

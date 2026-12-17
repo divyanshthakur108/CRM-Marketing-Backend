@@ -25,6 +25,8 @@ export interface IApproval extends Document {
   comments: IApprovalComment[];
   /** For Reel approvals: fingerprint of the exact video, caption, Page and time that was put up for approval */
   contentHash?: string;
+  /** Who put it up for approval (used when separate submitter and approver is switched on) */
+  requestedBy?: Types.ObjectId;
   decidedBy?: Types.ObjectId;
   decidedByName?: string;
   decidedAt?: Date;
@@ -89,6 +91,10 @@ const approvalSchema = new Schema<IApproval>(
     contentHash: {
       type: String,
       select: false,
+    },
+    requestedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
     },
     decidedBy: {
       type: Schema.Types.ObjectId,

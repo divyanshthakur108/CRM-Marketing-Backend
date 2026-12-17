@@ -5,7 +5,7 @@ import type { ReelClient } from './reelClient.js';
 /** Simulated Facebook for development and tests. Makes no network calls. */
 export class MockReelClient implements ReelClient {
   public calls = { start: 0, upload: 0, finish: 0, status: 0 };
-  public failAt: 'start' | 'upload' | 'finish' | null = null;
+  public failAt: 'start' | 'upload' | 'finish' | 'status' | null = null;
   public failMessage = 'Simulated Meta error';
   /** 'meta' = Facebook gave a clear error; 'network' = no clear answer (timeout / dropped connection) */
   public failKind: 'meta' | 'network' = 'meta';
@@ -48,6 +48,7 @@ export class MockReelClient implements ReelClient {
     if (this.failAt === 'finish') throw this.err();
   }
   async status(): Promise<ReelStatus> {
+    if (this.failAt === 'status') throw this.err();
     const i = Math.min(this.calls.status, this.statusSequence.length - 1);
     this.calls.status++;
     const s = this.statusSequence[i];

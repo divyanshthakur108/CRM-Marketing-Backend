@@ -98,6 +98,14 @@ export const scheduleReelSchema = planItemReelSchema.extend({
 });
 export type ScheduleReelInput = z.infer<typeof scheduleReelSchema>;
 
+/** Recovery of a failed Reel: a new day and time is always chosen, and fresh approval is always required */
+export const recoverReelSchema = z.object({
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date'),
+  scheduledTime: timeOfDay.default('18:00'),
+  timezone: timeZone.default('Asia/Kolkata'),
+});
+export type RecoverReelInput = z.infer<typeof recoverReelSchema>;
+
 export const reschedulePlanItemSchema = z.object({
   scheduledDate: z.string().min(1, 'Scheduled date is required'),
   scheduledTime: timeOfDay.optional(),

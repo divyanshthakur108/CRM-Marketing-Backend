@@ -439,10 +439,11 @@ async function bootstrap() {
     await PlanItem.insertMany([
       seed('Tower walkthrough (published)', 12, 'PUBLISHED', 'APPROVED', { reel: reelBase }),
       seed('Amenities teaser (failed)', 14, 'FAILED', 'APPROVED', { reel: { ...reelBase, lastError: 'Facebook rejected the video: the Page connection has expired. Reconnect Facebook, then send it for approval again.', lastErrorCode: 190 } }),
+      seed('Unclear clip (failed, unclear)', 15, 'FAILED', 'APPROVED', { reel: { ...reelBase, uncertain: true, lastError: 'Facebook did not confirm whether this Reel was published. Check your Page before trying again.' } }),
       seed('Sunset clip (paused)', 21, 'PAUSED', 'APPROVED', { reel: reelBase }),
       seed('Old teaser (cancelled)', 23, 'CANCELLED', 'APPROVED', { reel: reelBase }),
     ]);
-    await Plan.updateOne({ _id: dec._id }, { itemsCount: 4 });
+    await Plan.updateOne({ _id: dec._id }, { itemsCount: 5 });
     const testScheduler = new ReelScheduler({
       now: () => new Date(Date.now() + reelClockOffsetMs),
       formatCheck: async () => ({ ok: true, problems: [], warnings: [], summary: 'test format check (simulated)' }),

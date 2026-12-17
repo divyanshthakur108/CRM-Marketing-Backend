@@ -4,13 +4,13 @@ import { PlanItem, IPlanItem } from '../../models/PlanItem.js';
 import { Plan } from '../../models/Plan.js';
 import { Project } from '../../models/Project.js';
 import { Organization } from '../../models/Organization.js';
-import { ReelPublication } from '../../models/ReelPublication.js';
+import { ReelPublication, IReelPublication } from '../../models/ReelPublication.js';
 import { Approval } from '../../models/Approval.js';
 import { MetaConnection } from '../../models/index.js';
 import { AppError } from '../../utils/AppError.js';
 import { computeScheduledAt, dayFromInput, zonedDateTimeToUtc } from '../../utils/zonedTime.js';
 import { reelPublishingService } from '../meta/reels/reelPublishingService.js';
-import { PlanItemReelInput, ScheduleReelInput } from './validation.js';
+import { PlanItemReelInput, RecoverReelInput, ScheduleReelInput } from './validation.js';
 
 /** Loads a calendar item together with the fields that are hidden from normal queries */
 export const REEL_SELECT = '+reel.mediaKey +reel.approvedHash';
@@ -253,6 +253,7 @@ class PlanReelService {
       title: `${item.title} (Facebook Reel)`,
       status: 'PENDING',
       contentHash: reelContentHash(item),
+      requestedBy: new Types.ObjectId(userId),
       factChecklist: { priceVerified: false, bedroomsVerified: false, amenitiesVerified: false, ctaVerified: false, reraDisclaimerVerified: false },
       comments: [
         {
@@ -264,6 +265,61 @@ class PlanReelService {
       ],
     });
     return { item: await PlanItem.findById(item._id), approvalId: approval._id };
+  }
+
+  /**
+   * Safe recovery of a FAILED Reel. Facebook is asked first (an unclear earlier attempt may in fact have gone through);
+   * only when it is clearly not on Facebook can a new time be chosen. Approval is always withdrawn, so a fresh approval
+   * is needed, and nothing is sent from here: the worker only sends approved items.
+   */
+  async recover(organizationId: string, itemId: string, input: RecoverReelInput, userName: string) {
+    const item = await this.load(organizationId, itemId);
+    if (!hasReel(item)) throw new AppError(422, 'REEL_INCOMPLETE', 'This item has no Reel.');
+    if (item.publishStatus !== 'FAILED') throw new AppError(409, 'REEL_NOT_FAILED', 'Only a failed Reel can be recovered.');
+    const orgId = new Types.ObjectId(organizationId);
+
+    let rec: IReelPublication | null = item.reel?.publicationId ? await ReelPublication.findOne({ _id: item.reel.publicationId, organizationId: orgId }) : null;
+    if (rec && rec.videoId && (rec.state === 'PROCESSING' || rec.state === 'UNCERTAIN')) {
+      try {
+        rec = await reelPublishingService.refreshStatus(organizationId, String(rec._id));
+      } catch {
+        throw new AppError(409, 'REEL_RECONCILE_FAILED', 'Could not ask Facebook whether this Reel went out. Try again in a few minutes, or check your Page.');
+      }
+    }
+    if (rec && (rec.state === 'PUBLISHED' || rec.state === 'DRAFT')) {
+      if (rec.state === 'PUBLISHED') {
+        await PlanItem.updateOne({ _id: item._id, organizationId: orgId }, { $set: { publishStatus: 'PUBLISHED', 'reel.uncertain': false }, $unset: { 'reel.lastError': '', 'reel.lastErrorCode': '' } });
+      }
+      throw new AppError(409, 'REEL_ALREADY_ON_FACEBOOK', rec.state === 'PUBLISHED' ? 'Facebook shows this Reel is already published. It was not sent again, and the Calendar now shows Published.' : 'Facebook already has this video as a draft. It was not sent again; check your Page.');
+    }
+    if ((rec && ['UPLOADING', 'PROCESSING', 'UNCERTAIN'].includes(rec.state)) || (!rec && item.reel?.uncertain)) {
+      throw new AppError(409, 'REEL_STILL_UNCERTAIN', 'Facebook has not confirmed what happened to this Reel. Check your Page first; it cannot be sent again until the earlier attempt is settled.');
+    }
+
+    const day = dayFromInput(input.scheduledDate);
+    const at = zonedDateTimeToUtc(day, input.scheduledTime, input.timezone);
+    if (at.getTime() < Date.now() + MIN_LEAD_MS) throw new AppError(422, 'SCHEDULE_IN_PAST', 'Choose a publishing time at least 10 minutes from now.');
+
+    await supersedePendingApprovals(item.organizationId, item._id, 'The Reel was rescheduled after a failure.');
+    item.scheduledDate = new Date(Date.UTC(day.y, day.m - 1, day.d));
+    item.scheduledTime = input.scheduledTime;
+    item.timezone = input.timezone;
+    item.scheduledAt = at;
+    dropReelApproval(item);
+    item.approvalStatus = 'DRAFT';
+    item.publishStatus = 'UNSCHEDULED';
+    if (item.reel) {
+      item.reel.lastError = undefined;
+      item.reel.lastErrorCode = undefined;
+      item.reel.uncertain = undefined;
+      item.reel.attempts = 0;
+      item.reel.claimedAt = undefined;
+      item.reel.publicationId = undefined;
+    }
+    item.version += 1;
+    await item.save();
+    await PlanItem.updateOne({ _id: item._id }, { $push: { 'reel.log': { $each: [{ at: new Date(), event: 'recovered', detail: `${userName} chose a new time; fresh approval needed` }], $slice: -40 } } });
+    return PlanItem.findById(item._id);
   }
 
   /** Called before an approver's APPROVED decision is saved: refuses it if the content moved on. */
@@ -333,6 +389,30 @@ export async function reelApprovalDetails(organizationId: Types.ObjectId, planIt
       timezone: i.timezone,
       itemApprovalStatus: i.approvalStatus,
       itemPublishStatus: i.publishStatus,
+    });
+  }
+  return out;
+}
+
+/** The real project record behind a calendar item, for the approver's fact checks. Missing facts stay missing. */
+export async function approvalProjectFacts(organizationId: Types.ObjectId, planItemIds: Types.ObjectId[]) {
+  const out = new Map<string, Record<string, unknown>>();
+  if (planItemIds.length === 0) return out;
+  const items = await PlanItem.find({ _id: { $in: planItemIds }, organizationId }).select('projectId');
+  const projects = await Project.find({ _id: { $in: items.map((i) => i.projectId).filter(Boolean) }, organizationId }).select('name reraNumber priceRange subtype details amenities');
+  const byId = new Map(projects.map((p) => [String(p._id), p]));
+  for (const i of items) {
+    const p = i.projectId ? byId.get(String(i.projectId)) : undefined;
+    if (!p) continue;
+    const d = (p.details || {}) as Record<string, unknown>;
+    const bhk = d.bhk ?? d.bedrooms ?? d.configuration;
+    out.set(String(i._id), {
+      projectName: p.name,
+      reraNumber: p.reraNumber?.trim() || undefined,
+      priceDisplay: p.priceRange?.display?.trim() || undefined,
+      configuration: bhk !== undefined && bhk !== null && String(bhk).trim() ? `${String(bhk)}${/bhk/i.test(String(bhk)) ? '' : ' BHK'}` : undefined,
+      propertyType: p.subtype || undefined,
+      amenities: Array.isArray(p.amenities) ? p.amenities.filter(Boolean).slice(0, 30) : [],
     });
   }
   return out;

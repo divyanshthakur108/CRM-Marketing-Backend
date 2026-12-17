@@ -2,7 +2,8 @@ import { Request, Response } from 'express';
 import { approvalService } from './service.js';
 import { decideApprovalSchema } from './validation.js';
 import { AppError } from '../../utils/AppError.js';
-import { reelApprovalDetails } from '../plans/reelPlanning.js';
+import { approvalProjectFacts, reelApprovalDetails } from '../plans/reelPlanning.js';
+import { separateApproverRequired } from './service.js';
 import { Types } from 'mongoose';
 
 export class ApprovalController {
@@ -14,14 +15,22 @@ export class ApprovalController {
     const approvals = await approvalService.getApprovals(orgId, status);
 
     // Reel approvals carry the video, caption, Page and time the approver is signing off
-    const details = await reelApprovalDetails(
-      new Types.ObjectId(String(orgId)),
-      approvals.filter((a) => a.entityType === 'PLAN_ITEM' && a.planItemId).map((a) => a.planItemId as Types.ObjectId)
-    );
+    const itemIds = approvals.filter((a) => a.entityType === 'PLAN_ITEM' && a.planItemId).map((a) => a.planItemId as Types.ObjectId);
+    const org = new Types.ObjectId(String(orgId));
+    const [details, facts] = await Promise.all([reelApprovalDetails(org, itemIds), approvalProjectFacts(org, itemIds)]);
+    const me = String(req.user?.userId || '');
     const data = approvals.map((a) => {
       const json = a.toJSON() as unknown as Record<string, unknown>;
       const d = a.planItemId ? details.get(String(a.planItemId)) : undefined;
-      return d ? { ...json, reel: d } : json;
+      const f = a.planItemId ? facts.get(String(a.planItemId)) : undefined;
+      return {
+        ...json,
+        ...(d ? { reel: d } : {}),
+        // the real project record the fact checks are made against (undefined when the item has no project record)
+        projectFacts: f,
+        // only true when the "separate approver" setting is on and this person submitted it
+        selfApprovalBlocked: separateApproverRequired() && !!a.requestedBy && String(a.requestedBy) === me,
+      };
     });
 
     res.status(200).json({

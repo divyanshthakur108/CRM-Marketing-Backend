@@ -7,6 +7,12 @@ import { AppError } from '../../utils/AppError.js';
 import { DecideApprovalInput } from './validation.js';
 import { planReelService } from '../plans/reelPlanning.js';
 
+/**
+ * Optional rule: the person who submitted an item cannot approve it. OFF by default (existing behaviour is unchanged);
+ * switch on with APPROVAL_REQUIRE_SEPARATE_APPROVER=true.
+ */
+export const separateApproverRequired = () => /^(1|true|yes|on)$/i.test(process.env.APPROVAL_REQUIRE_SEPARATE_APPROVER || '');
+
 export class ApprovalService {
   private toObjectId(id: Types.ObjectId | string): Types.ObjectId {
     return typeof id === 'string' ? new Types.ObjectId(id) : id;
@@ -110,6 +116,10 @@ export class ApprovalService {
 
     if (!approval) {
       throw AppError.notFound('Approval item not found');
+    }
+
+    if (input.decision === 'APPROVED' && separateApproverRequired() && approval.requestedBy && String(approval.requestedBy) === String(userId)) {
+      throw new AppError(403, 'SELF_APPROVAL_NOT_ALLOWED', 'Someone else must approve this item: the person who submitted it cannot approve it.');
     }
 
     // Rejecting a Reel needs a reason so the editor knows what to fix
