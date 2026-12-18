@@ -23,6 +23,8 @@ export interface IApproval extends Document {
     reraDisclaimerVerified?: boolean;
   };
   comments: IApprovalComment[];
+  /** Checks the approver marked as not applying to this post, with the reason (Reels only) */
+  notApplicable?: Array<{ check: string; reason: string }>;
   /** For Reel approvals: fingerprint of the exact video, caption, Page and time that was put up for approval */
   contentHash?: string;
   /** Who put it up for approval (used when separate submitter and approver is switched on) */
@@ -80,6 +82,7 @@ const approvalSchema = new Schema<IApproval>(
       ctaVerified: { type: Boolean, default: false },
       reraDisclaimerVerified: { type: Boolean, default: false },
     },
+    notApplicable: [{ _id: false, check: { type: String }, reason: { type: String } }],
     comments: [
       {
         authorId: { type: Schema.Types.ObjectId, ref: 'User' },

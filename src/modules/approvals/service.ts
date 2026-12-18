@@ -5,7 +5,8 @@ import { PlanItem } from '../../models/PlanItem.js';
 import { Project } from '../../models/Project.js';
 import { AppError } from '../../utils/AppError.js';
 import { DecideApprovalInput } from './validation.js';
-import { planReelService } from '../plans/reelPlanning.js';
+import { approvalProjectFacts, planReelService, reelApprovalDetails } from '../plans/reelPlanning.js';
+import { CheckRules, describeNotApplicable, reelChecklistProblem, reelCheckRules } from './reelChecklist.js';
 
 /**
  * Optional rule: the person who submitted an item cannot approve it. OFF by default (existing behaviour is unchanged);
@@ -89,6 +90,19 @@ export class ApprovalService {
     return approvals;
   }
 
+  /** What the text of each Reel on these calendar items claims, checked against the client's project record */
+  async reelRules(organizationId: Types.ObjectId | string, planItemIds: Types.ObjectId[]): Promise<Map<string, CheckRules>> {
+    const orgId = this.toObjectId(organizationId);
+    const [details, facts] = await Promise.all([reelApprovalDetails(orgId, planItemIds), approvalProjectFacts(orgId, planItemIds)]);
+    const out = new Map<string, CheckRules>();
+    for (const [id, d] of details) {
+      const r = d as unknown as { title?: string; caption?: string; hashtags?: string[] };
+      const text = [r.title, r.caption, ...(r.hashtags || []).map((h) => `#${h}`)].filter(Boolean).join('\n');
+      out.set(id, reelCheckRules(text, facts.get(id)));
+    }
+    return out;
+  }
+
   /**
    * Decides on an approval item (Approved or Changes Requested).
    * Strict role check: Only manager/approver roles can decide approvals!
@@ -132,7 +146,24 @@ export class ApprovalService {
       await planReelService.assertApprovalCurrent(String(orgId), approval);
     }
 
-    if (input.decision === 'APPROVED' && input.factChecklist) {
+    // Reels: every check is verified, or justified as not applicable. Approving without any checks is not possible.
+    const isReel = Boolean(approval.contentHash && approval.planItemId);
+    if (input.decision === 'APPROVED' && isReel) {
+      const rules = (await this.reelRules(orgId, [approval.planItemId as Types.ObjectId])).get(String(approval.planItemId));
+      if (!rules) throw AppError.badRequest('This Reel could not be read. Submit it for approval again.');
+      const problem = reelChecklistProblem(rules, input.factChecklist, input.notApplicable);
+      if (problem) throw AppError.badRequest(problem);
+      const skipped = input.notApplicable || [];
+      const keys = new Set(skipped.map((n) => n.check));
+      // a skipped check is never stored as verified
+      input.factChecklist = Object.fromEntries(
+        Object.keys(rules).map((k) => [k, !keys.has(k as never) && Boolean(input.factChecklist?.[k as keyof CheckRules])])
+      ) as NonNullable<DecideApprovalInput['factChecklist']>;
+      approval.notApplicable = skipped;
+      if (skipped.length) {
+        approval.comments.push({ authorId: this.toObjectId(userId), authorName: userName, text: `Not applicable: ${describeNotApplicable(skipped)}`, createdAt: new Date() });
+      }
+    } else if (input.decision === 'APPROVED' && input.factChecklist) {
       const { priceVerified, bedroomsVerified, amenitiesVerified, ctaVerified, reraDisclaimerVerified } =
         input.factChecklist;
       const allVerified =

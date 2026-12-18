@@ -11,6 +11,15 @@ export const decideApprovalSchema = z.object({
       reraDisclaimerVerified: z.boolean().default(false),
     })
     .optional(),
+  notApplicable: z
+    .array(
+      z.object({
+        check: z.enum(['priceVerified', 'bedroomsVerified', 'amenitiesVerified', 'ctaVerified', 'reraDisclaimerVerified']),
+        reason: z.string().trim().max(300),
+      })
+    )
+    .max(5)
+    .optional(),
   feedback: z.string().optional(),
 });
 

@@ -17,7 +17,7 @@ export class ApprovalController {
     // Reel approvals carry the video, caption, Page and time the approver is signing off
     const itemIds = approvals.filter((a) => a.entityType === 'PLAN_ITEM' && a.planItemId).map((a) => a.planItemId as Types.ObjectId);
     const org = new Types.ObjectId(String(orgId));
-    const [details, facts] = await Promise.all([reelApprovalDetails(org, itemIds), approvalProjectFacts(org, itemIds)]);
+    const [details, facts, rules] = await Promise.all([reelApprovalDetails(org, itemIds), approvalProjectFacts(org, itemIds), approvalService.reelRules(org, itemIds)]);
     const me = String(req.user?.userId || '');
     const data = approvals.map((a) => {
       const json = a.toJSON() as unknown as Record<string, unknown>;
@@ -26,6 +26,8 @@ export class ApprovalController {
       return {
         ...json,
         ...(d ? { reel: d } : {}),
+        // which checks this Reel's text claims (those cannot be marked not applicable)
+        checkRules: a.planItemId ? rules.get(String(a.planItemId)) : undefined,
         // the real project record the fact checks are made against (undefined when the item has no project record)
         projectFacts: f,
         // only true when the "separate approver" setting is on and this person submitted it

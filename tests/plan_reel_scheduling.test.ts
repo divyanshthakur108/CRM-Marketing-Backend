@@ -163,6 +163,20 @@ describe('Reel on calendar items: approval rules, isolation (simulated Facebook,
   });
 
   describe('approval cannot be bypassed', () => {
+    it('a Reel cannot be approved without the checks, and not-applicable reasons are recorded', async () => {
+      await attach(editorA, itemA, reelBody(mediaA, { caption: 'A short walk through the home', hashtags: ['hometour'] }));
+      await submit(editorA, itemA);
+      const id = String((await pendingApproval())._id);
+      const post = (body: object) => request(app).post(`/api/v1/approvals/${id}/decide`).set(auth(approverA)).send({ decision: 'APPROVED', ...body });
+      expect((await post({})).status).toBe(400);
+      const notApplicable = ['priceVerified', 'bedroomsVerified', 'amenitiesVerified', 'ctaVerified', 'reraDisclaimerVerified'].map((check) => ({ check, reason: 'The post does not mention this at all' }));
+      const res = await post({ notApplicable });
+      expect(res.status).toBe(200);
+      const saved = (await Approval.findById(id))!;
+      expect(saved.notApplicable).toHaveLength(5);
+      expect(saved.factChecklist.reraDisclaimerVerified).toBe(false);
+      expect(saved.comments.at(-1)!.text).toMatch(/Not applicable/);
+    });
     it('editing an item cannot set approval or publish status (fields are ignored)', async () => {
       await attach(editorA, itemA, reelBody());
       const res = await request(app).patch(`/api/v1/plan-items/${itemA}`).set(auth(editorA)).send({ approvalStatus: 'APPROVED', publishStatus: 'SCHEDULED', title: 'New title' });
