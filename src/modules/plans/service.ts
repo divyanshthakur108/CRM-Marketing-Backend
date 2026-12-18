@@ -24,9 +24,10 @@ import {
   REEL_SELECT,
   hasReel,
   isReelApproved,
-  syncReelApproval,
   assertNotLocked,
   supersedePendingApprovals,
+  reelContentHash,
+  withdrawApprovalIfChanged,
   withReelViews,
 } from './reelPlanning.js';
 import { rollingScheduler } from '../../scheduler/rollingScheduler.js';
@@ -402,6 +403,7 @@ export class PlanService {
       item.publishStatus = data.publishStatus as PublishStatus;
     }
 
+    const hashBefore = reelContentHash(item);
     if (data.scheduledDate || data.scheduledTime || data.timezone) {
       assertNotLocked(item, 'publishing time');
       if (data.scheduledDate) item.scheduledDate = new Date(data.scheduledDate);
@@ -412,8 +414,8 @@ export class PlanService {
       item.scheduledAt = zonedDateTimeToUtc(day, item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
     }
 
-    // Changing the time of an approved Reel withdraws the approval
-    if (syncReelApproval(item)) {
+    // Changing the time withdraws the Reel's approval, granted or still waiting
+    if (withdrawApprovalIfChanged(item, hashBefore)) {
       await supersedePendingApprovals(orgId, item._id, 'The publishing time changed after this was submitted. Please submit it again.');
     }
 
@@ -467,6 +469,7 @@ export class PlanService {
       );
     }
 
+    const hashBefore = reelContentHash(item);
     item.scheduledDate = new Date(data.scheduledDate);
     if (data.scheduledTime) item.scheduledTime = data.scheduledTime;
     if (data.timezone) item.timezone = data.timezone;
@@ -474,7 +477,7 @@ export class PlanService {
     item.scheduledAt = zonedDateTimeToUtc(dayFromInput(data.scheduledDate), item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
 
     // A moved Reel loses its approval; it is scheduled again only after a fresh approval
-    if (syncReelApproval(item)) {
+    if (withdrawApprovalIfChanged(item, hashBefore)) {
       await supersedePendingApprovals(orgId, item._id, 'The publishing time changed after this was submitted. Please submit it again.');
     }
     if (item.publishStatus === 'UNSCHEDULED' && (!hasReel(item) || isReelApproved(item))) {

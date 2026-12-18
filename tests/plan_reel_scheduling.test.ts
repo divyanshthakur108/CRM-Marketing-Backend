@@ -163,6 +163,18 @@ describe('Reel on calendar items: approval rules, isolation (simulated Facebook,
   });
 
   describe('approval cannot be bypassed', () => {
+    it.each([
+      ['editing the time', (id: string) => request(app).patch(`/api/v1/plan-items/${id}`).set(auth(editorA)).send({ scheduledTime: '19:00' })],
+      ['rescheduling', (id: string) => request(app).patch(`/api/v1/plan-items/${id}/reschedule`).set(auth(editorA)).send({ scheduledDate: future(), scheduledTime: '19:00' })],
+    ])('%s while approval is still waiting withdraws the request, so it can be sent again', async (_name, change) => {
+      await attach(editorA, itemA, reelBody());
+      await submit(editorA, itemA);
+      const old = String((await pendingApproval())._id);
+      expect((await change(itemA)).status).toBe(200);
+      expect((await reload(itemA)).approvalStatus).toBe('DRAFT');
+      expect((await Approval.findById(old))!.status).toBe('CHANGES_REQUESTED');
+      expect((await submit(editorA, itemA)).status).toBe(200);
+    });
     it('a Reel cannot be approved without the checks, and not-applicable reasons are recorded', async () => {
       await attach(editorA, itemA, reelBody(mediaA, { caption: 'A short walk through the home', hashtags: ['hometour'] }));
       await submit(editorA, itemA);

@@ -72,6 +72,15 @@ export function syncReelApproval(item: IPlanItem): boolean {
   return dropReelApproval(item);
 }
 
+/**
+ * After a time change: an approval, granted or still waiting, that described the old content is withdrawn (does not
+ * save). `hashBefore` is the content fingerprint from before the change.
+ */
+export function withdrawApprovalIfChanged(item: IPlanItem, hashBefore: string): boolean {
+  if (!hasReel(item) || reelContentHash(item) === hashBefore) return false;
+  return dropReelApproval(item);
+}
+
 /** Open approval requests for this item no longer describe its content */
 export async function supersedePendingApprovals(organizationId: Types.ObjectId, itemId: Types.ObjectId, reason: string) {
   const pending = await Approval.find({ organizationId, planItemId: itemId, status: 'PENDING' });
