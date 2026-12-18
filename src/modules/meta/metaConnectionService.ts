@@ -56,8 +56,8 @@ export class MetaConnectionService {
     const pages = result.pages.length
       ? result.pages
       : [{ id: 'mock_page_default', name: 'RealCRM Default Page', accessToken: 'EAAB_MOCK_FALLBACK' }];
-    const adAccount = result.adAccounts[0] || { id: 'act_mock_default', name: 'RealCRM Ad Manager', currency: 'INR' };
-    const instagram = result.instagramAccounts[0] || { id: 'mock_ig_default', handle: '@realcrm_official' };
+    const adAccount = result.adAccounts[0] || (live ? undefined : { id: 'act_mock_default', name: 'RealCRM Ad Manager', currency: 'INR' });
+    const instagram = result.instagramAccounts[0] || (live ? undefined : { id: 'mock_ig_default', handle: '@realcrm_official' });
 
     if (pages.length > 1) {
       // The person picks the Page; nothing is connected until they do. Tokens wait encrypted for 10 minutes.
@@ -162,26 +162,27 @@ export class MetaConnectionService {
       }
     }
 
+    // In real mode an account made up by the simulated mode is not a connection (older records may still hold one)
+    const real = (id: string) => env.META_ADAPTER !== 'meta' || !/mock/i.test(id || '');
+    const pageReal = real(conn.facebookPage.pageId || '');
+    const instagramReal = real(conn.instagramAccount.accountId);
+    const adReal = real(conn.adAccount.accountId);
+
     return {
-      connected: conn.facebookPage.connected || conn.adAccount.connected,
+      connected: (pageReal && conn.facebookPage.connected) || (adReal && conn.adAccount.connected),
       adapterMode: env.META_ADAPTER,
       facebookPage: {
-        connected: conn.facebookPage.connected,
-        pageId: conn.facebookPage.pageId,
-        pageName: conn.facebookPage.pageName,
-        tokenPreview,
+        connected: pageReal && conn.facebookPage.connected,
+        pageId: pageReal ? conn.facebookPage.pageId : '',
+        pageName: pageReal ? conn.facebookPage.pageName : '',
+        tokenPreview: pageReal ? tokenPreview : 'None',
       },
-      instagramAccount: {
-        connected: conn.instagramAccount.connected,
-        accountId: conn.instagramAccount.accountId,
-        handle: conn.instagramAccount.handle,
-      },
-      adAccount: {
-        connected: conn.adAccount.connected,
-        accountId: conn.adAccount.accountId,
-        name: conn.adAccount.name,
-        currency: conn.adAccount.currency,
-      },
+      instagramAccount: instagramReal
+        ? { connected: conn.instagramAccount.connected, accountId: conn.instagramAccount.accountId, handle: conn.instagramAccount.handle }
+        : { connected: false, accountId: '', handle: '' },
+      adAccount: adReal
+        ? { connected: conn.adAccount.connected, accountId: conn.adAccount.accountId, name: conn.adAccount.name, currency: conn.adAccount.currency }
+        : { connected: false, accountId: '', name: '', currency: 'INR' },
       systemUserActive: conn.systemUserActive,
       tokenExpiresAt: conn.tokenExpiresAt,
       // Facebook reported no expiry date for this Page token (long-lived Page tokens)
@@ -190,7 +191,9 @@ export class MetaConnectionService {
       reconnectRequired: Boolean(conn.reconnectRequired) || Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
       reelsEnabled: /^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || ''),
       disclaimer:
-        'Live Meta Marketing API publishing requires Meta App Review and verified business permissions. Active in Mock Mode for development & simulation.',
+        env.META_ADAPTER === 'meta'
+          ? 'Live Meta connection. Publishing needs the matching permissions on your Meta app.'
+          : 'Live Meta Marketing API publishing requires Meta App Review and verified business permissions. Active in Mock Mode for development & simulation.',
     };
   }
 
