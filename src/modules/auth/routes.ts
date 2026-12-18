@@ -41,6 +41,7 @@ router.post(
 // 2. Client Invitation Acceptance (Sets password and activates client account)
 router.post(
   '/invitations/:token/accept',
+  authRateLimiter,
   validate({ body: acceptInvitationBodySchema }),
   asyncHandler(authController.acceptClientInvitation)
 );
@@ -107,6 +108,7 @@ router.post(
 // 10. Accept Team Invitation
 router.post(
   '/accept-invite',
+  authRateLimiter,
   validate({ body: acceptInviteSchema }),
   asyncHandler(authController.acceptInvite)
 );

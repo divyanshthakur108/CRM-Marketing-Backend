@@ -7,6 +7,7 @@ import {
   GoogleLoginInput,
   ResetPasswordInput,
   InviteMemberInput,
+  passwordValidation,
 } from './validation.js';
 import { AuthResponse, UserSession } from './model.js';
 import { User, IUser } from '../../models/User.js';
@@ -543,6 +544,9 @@ export class AuthService {
       }
     }
 
+    // only the newest link for this person and organization works
+    await Invitation.updateMany({ organizationId: organization._id, email: input.email.toLowerCase(), status: 'PENDING' }, { status: 'REVOKED' });
+
     const token = crypto.randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
@@ -550,7 +554,8 @@ export class AuthService {
       organizationId: organization._id,
       email: input.email.toLowerCase(),
       role: input.role,
-      token,
+      // the link holds the token; the database holds only its hash
+      token: hashToken(token),
       invitedBy: invitedByUserId,
       status: 'PENDING',
       expiresAt,
@@ -578,7 +583,8 @@ export class AuthService {
   }
 
   /**
-   * Accept an invitation and bind membership
+   * Accept a team invitation. The link alone never opens an account that already exists: its owner must give its
+   * password, and platform administrators cannot be joined through an invitation at all.
    */
   public async acceptInvite(
     token: string,
@@ -586,26 +592,46 @@ export class AuthService {
     password?: string,
     deviceInfo?: string
   ): Promise<AuthResponse> {
+    const invalid = () => AppError.badRequest('Invalid or expired invitation token', 'INVALID_INVITATION');
     const invitation = await Invitation.findOne({
-      token,
+      token: hashToken(token),
+      // admin-issued client invitations carry tokenHash and are accepted on their own endpoint
+      tokenHash: { $exists: false },
       status: 'PENDING',
       expiresAt: { $gt: new Date() },
     });
+    if (!invitation) throw invalid();
 
-    if (!invitation) {
-      throw AppError.badRequest('Invalid or expired invitation token', 'INVALID_INVITATION');
+    const organization = await Organization.findById(invitation.organizationId);
+    if (!organization) {
+      throw AppError.notFound('Associated organization no longer exists', 'ORG_NOT_FOUND');
     }
 
     let user = await User.findOne({ email: invitation.email });
-    if (!user) {
+    if (user) {
+      if (!password || !(await user.comparePassword(password))) {
+        throw AppError.unauthorized('An account with this email already exists. Enter its current password to join.', 'INVALID_CREDENTIALS');
+      }
+      // checked after the password, so the link alone reveals nothing about the account
+      if (user.isPlatformAdmin) throw AppError.forbidden('This account cannot join through an invitation.', 'INVITATION_NOT_ALLOWED');
+      if (user.status !== 'active') throw AppError.forbidden('This account cannot accept invitations.', 'ACCOUNT_DISABLED');
+    } else {
       if (!password || !name) {
         throw AppError.badRequest(
           'Full name and password are required to register new invited account',
           'MISSING_REQUIRED_FIELDS'
         );
       }
+      const strength = passwordValidation.safeParse(password);
+      if (!strength.success) throw AppError.badRequest(strength.error.issues[0].message, 'WEAK_PASSWORD');
+    }
 
-      const passwordHash = await bcrypt.hash(password, 10);
+    // single use: of two requests with the same link, only one gets past this line
+    const claimed = await Invitation.findOneAndUpdate({ _id: invitation._id, status: 'PENDING' }, { status: 'ACCEPTED' });
+    if (!claimed) throw invalid();
+
+    if (!user) {
+      const passwordHash = await bcrypt.hash(password!, 10);
       user = await User.create({
         email: invitation.email,
         fullName: name,
@@ -614,67 +640,51 @@ export class AuthService {
       });
     }
 
-    const organization = await Organization.findById(invitation.organizationId);
-    if (!organization) {
-      throw AppError.notFound('Associated organization no longer exists', 'ORG_NOT_FOUND');
-    }
-
     const membership = await Membership.findOneAndUpdate(
       { organizationId: organization._id, userId: user._id },
       { role: invitation.role, status: 'ACTIVE' },
       { upsert: true, new: true }
     );
 
-    invitation.status = 'ACCEPTED';
-    await invitation.save();
-
     return this.createAuthSession(user, organization, membership, deviceInfo);
   }
 
   /**
-   * Client accepts an invitation token from email invite link, sets password, and activates account
+   * A client invited by the platform administrator sets a first password. Only an account that has never been
+   * activated can have its password set this way.
    */
   public async acceptClientInvitation(
     rawToken: string,
     password: string,
     deviceInfo?: string
   ): Promise<AuthResponse> {
-    const tokenHash = hashToken(rawToken);
-
-    // Look up invitation by tokenHash OR token (single-use check)
+    const invalid = () => AppError.badRequest('Invalid or expired invitation token', 'INVALID_INVITATION_TOKEN');
     const invitation = await Invitation.findOne({
-      $or: [{ tokenHash }, { token: tokenHash }, { token: rawToken }],
+      tokenHash: hashToken(rawToken),
       status: 'PENDING',
       expiresAt: { $gt: new Date() },
     });
-
-    if (!invitation) {
-      throw AppError.badRequest('Invalid or expired invitation token', 'INVALID_INVITATION_TOKEN');
-    }
+    if (!invitation) throw invalid();
 
     const user = await User.findOne({ email: invitation.email });
-    if (!user) {
-      throw AppError.notFound('Associated client user account not found', 'USER_NOT_FOUND');
-    }
-
-    // Set client password and activate account
-    user.passwordHash = await bcrypt.hash(password, 10);
-    user.status = 'active';
-    await user.save();
-
-    // Mark invitation token as single-use ACCEPTED
-    invitation.status = 'ACCEPTED';
-    await invitation.save();
+    if (!user || user.status !== 'invited' || user.isPlatformAdmin) throw invalid();
 
     const organization = await Organization.findById(invitation.organizationId);
     if (!organization) {
       throw AppError.notFound('Associated organization no longer exists', 'ORG_NOT_FOUND');
     }
-
     const membership = await Membership.findOne({
       organizationId: organization._id,
       userId: user._id,
     });
+    if (!membership) throw invalid();
+
+    const claimed = await Invitation.findOneAndUpdate({ _id: invitation._id, status: 'PENDING' }, { status: 'ACCEPTED' });
+    if (!claimed) throw invalid();
+
+    user.passwordHash = await bcrypt.hash(password, 10);
+    user.status = 'active';
+    await user.save();
 
     return this.createAuthSession(user, organization, membership, deviceInfo);
   }

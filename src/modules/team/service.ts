@@ -97,6 +97,11 @@ export class TeamService {
     membership.status = newStatus;
     await membership.save();
 
+    // a link sent before someone was switched off must not switch them back on
+    if (newStatus === 'INACTIVE') {
+      await Invitation.updateMany({ organizationId: orgId, email: user.email.toLowerCase(), status: 'PENDING' }, { status: 'REVOKED' });
+    }
+
     await AuditLog.create({
       organizationId: orgId,
       userId: new Types.ObjectId(actorUserId),

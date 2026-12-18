@@ -72,7 +72,8 @@ export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
 export const acceptInviteSchema = z.object({
   token: z.string().min(1, 'Invitation token is required'),
   name: z.string().min(2).optional(),
-  password: passwordValidation.optional(),
+  // an existing account gives its current password; strength is checked in the service for new accounts only
+  password: z.string().min(1).max(200).optional(),
 });
 export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 

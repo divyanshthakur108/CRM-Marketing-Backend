@@ -1,6 +1,6 @@
 # Marketing Manager: implementation plan
 
-Status: plan only. Nothing here is built yet.
+Status: step 1 is done and tested (`tests/invite_security.test.ts`). Steps 2 to 6 are not built.
 
 ## What already exists (reuse, do not duplicate)
 
@@ -14,7 +14,7 @@ Status: plan only. Nothing here is built yet.
 
 ## Problems to fix first
 
-1. **Critical: account takeover through invitations.** `POST /auth/accept-invite` signs in an *existing* account with
+1. **Fixed (step 1): account takeover through invitations.** It was: `POST /auth/accept-invite` signs in an *existing* account with
    only the invite token, and the inviter receives that token. Reproduced on test data: an owner of client B got a
    session as client A's platform admin, with no password. `POST /auth/invitations/:token/accept` also sets a new
    password for an existing account.
@@ -23,8 +23,8 @@ Status: plan only. Nothing here is built yet.
 2. **A manager can change Facebook credentials.** Connect, select Page and disconnect (`modules/meta/routes.ts`) only
    need `campaigns:create`. Require `org:manage` (owner and platform admin). Status stays readable.
 3. **Approval can be skipped.** `POST /meta/reels` publishes directly with `campaigns:create` and a confirm box.
-   Recommended: only the owner and platform admin may publish directly; everyone else goes through the Calendar
-   and approval. (Owner decision.)
+   Decided by the owner: only the owner publishes directly; managers submit content for approval and the
+   scheduler publishes it.
 
 ## Roles
 
@@ -54,7 +54,7 @@ For an automatic post, `publishedBy` is "scheduler", with the approver's id besi
 
 1. Fix the invitation takeover (both endpoints).
 2. Restrict Facebook connect, select and disconnect to owners.
-3. Direct publish rule (after the owner decides).
+3. Direct publishing for the owner only.
 4. Who-did-what fields and audit entries.
 5. Per-organization separate-approver setting.
 6. Team page: hide what a role cannot do; show the invite link and explain it works only on this computer.
@@ -66,6 +66,10 @@ another organization's ids answer "not found"; a manager cannot invite, change r
 connection; the submitter cannot approve when the setting is on; each action records the right person; the takeover
 attempt above fails.
 
-## Limit
+## Limits
+
+No email is sent: the inviter sees the link, so they could open an account for an email address that has none yet.
+Email delivery, so that only the invited person receives the link, is needed before deployment. Invite and password
+reset links are also printed in the server log.
 
 The app runs only on localhost, so an invite link opens only on this computer until it is deployed.
