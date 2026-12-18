@@ -13,19 +13,19 @@ router.use(resolveTenant);
 
 router.get(
   '/connect-url',
-  authorize('campaigns:create'),
+  authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.getConnectUrl(req, res))
 );
 
 router.post(
   '/callback',
-  authorize('campaigns:create'),
+  authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.handleCallback(req, res))
 );
 
 router.post(
   '/select-page',
-  authorize('campaigns:create'),
+  authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.selectPage(req, res))
 );
 
@@ -37,7 +37,7 @@ router.get(
 
 router.post(
   '/disconnect',
-  authorize('campaigns:create'),
+  authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.disconnect(req, res))
 );
 

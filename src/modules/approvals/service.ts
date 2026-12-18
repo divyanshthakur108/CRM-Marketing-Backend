@@ -4,6 +4,7 @@ import { Creative } from '../../models/Creative.js';
 import { PlanItem } from '../../models/PlanItem.js';
 import { Project } from '../../models/Project.js';
 import { AppError } from '../../utils/AppError.js';
+import { hasPermission } from '../../config/permissions.js';
 import { DecideApprovalInput } from './validation.js';
 import { approvalProjectFacts, planReelService, reelApprovalDetails } from '../plans/reelPlanning.js';
 import { CheckRules, describeNotApplicable, reelChecklistProblem, reelCheckRules } from './reelChecklist.js';
@@ -13,6 +14,11 @@ import { CheckRules, describeNotApplicable, reelChecklistProblem, reelCheckRules
  * switch on with APPROVAL_REQUIRE_SEPARATE_APPROVER=true.
  */
 export const separateApproverRequired = () => /^(1|true|yes|on)$/i.test(process.env.APPROVAL_REQUIRE_SEPARATE_APPROVER || '');
+
+/** Did this person send this Reel for approval? */
+export const isOwnReelSubmission = (a: { entityType?: string; requestedBy?: unknown }, userId: unknown) =>
+  a.entityType === 'PLAN_ITEM' && !!a.requestedBy && String(a.requestedBy) === String(userId);
+
 
 export class ApprovalService {
   private toObjectId(id: Types.ObjectId | string): Types.ObjectId {
@@ -132,6 +138,10 @@ export class ApprovalService {
       throw AppError.notFound('Approval item not found');
     }
 
+    // someone who may not publish directly may not approve their own Reel: that would be publishing by another name
+    if (input.decision === 'APPROVED' && isOwnReelSubmission(approval, userId) && !hasPermission(userRole, 'social:publish')) {
+      throw AppError.forbidden('You submitted this Reel. Someone else must approve it.', 'SELF_APPROVAL');
+    }
     if (input.decision === 'APPROVED' && separateApproverRequired() && approval.requestedBy && String(approval.requestedBy) === String(userId)) {
       throw new AppError(403, 'SELF_APPROVAL_NOT_ALLOWED', 'Someone else must approve this item: the person who submitted it cannot approve it.');
     }

@@ -30,6 +30,10 @@ export type Permission =
   | 'campaigns:create'
   | 'campaigns:read'
   | 'campaigns:publish'
+  /** connect or disconnect the client's social accounts */
+  | 'social:connect'
+  /** post to the client's social accounts straight away, without the approval workflow */
+  | 'social:publish'
   | 'budget:read'
   | 'budget:write'
   | 'leads:read'
@@ -76,6 +80,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'campaigns:create',
     'campaigns:read',
     'campaigns:publish',
+    'social:connect',
+    'social:publish',
     'budget:read',
     'budget:write',
     'leads:read',
@@ -118,6 +124,8 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     'campaigns:create',
     'campaigns:read',
     'campaigns:publish',
+    'social:connect',
+    'social:publish',
     'budget:read',
     'budget:write',
     'leads:read',

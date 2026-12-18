@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { authorize } from '../../../middleware/authorize.js';
+import { AuditLog } from '../../../models/AuditLog.js';
 import { asyncHandler } from '../../../utils/asyncHandler.js';
 import { sendSuccess } from '../../../utils/response.js';
 import { AppError } from '../../../utils/AppError.js';
@@ -28,10 +29,11 @@ export const reelRouter = Router();
 
 reelRouter.post(
   '/reels',
-  authorize('campaigns:create'),
+  authorize('social:publish'),
   asyncHandler(async (req: Request, res: Response) => {
     const body = publishSchema.parse(req.body);
     const { record } = await reelPublishingService.publishReel(orgOf(req), req.user?.userId, body);
+    await AuditLog.create({ organizationId: orgOf(req), userId: req.user?.userId, userEmail: req.user?.email, action: 'REEL_PUBLISH_DIRECT', resourceType: 'ReelPublication', resourceId: String(record._id), details: {} });
     return sendSuccess(res, publicView(record), 202, { message: 'Reel upload started' });
   })
 );
@@ -46,7 +48,7 @@ reelRouter.get(
 
 reelRouter.post(
   '/reels/:id/retry',
-  authorize('campaigns:create'),
+  authorize('social:publish'),
   asyncHandler(async (req: Request, res: Response) => {
     const { record } = await reelPublishingService.retry(orgOf(req), req.params.id);
     return sendSuccess(res, publicView(record), 202, { message: 'Retry started' });

@@ -209,7 +209,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
     it('generates Meta OAuth connect URL with tenant state', async () => {
       const res = await request(app)
         .get('/api/v1/meta/connect-url')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString());
 
       expect(res.status).toBe(200);
@@ -221,7 +221,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
     it('handles OAuth callback, stores encrypted access token and verifies raw token is not exposed', async () => {
       const res = await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'valid_mock_auth_code_98765' });
 
@@ -246,7 +246,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Connect first
       await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'auth_code_for_status_check' });
 
@@ -267,14 +267,14 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Connect
       await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'auth_code_for_disconnect' });
 
       // Disconnect
       const res = await request(app)
         .post('/api/v1/meta/disconnect')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString());
 
       expect(res.status).toBe(200);
@@ -295,7 +295,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Connect Meta accounts for the tenant
       await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'conn_code_organic' });
     });
@@ -307,7 +307,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
 
       const res = await request(app)
         .post('/api/v1/publishing/organic')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ planItemId: samplePlanItem._id.toString() });
 
@@ -319,7 +319,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Creative is APPROVED
       const res = await request(app)
         .post('/api/v1/publishing/organic')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ planItemId: samplePlanItem._id.toString() });
 
@@ -344,13 +344,13 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Create a published post
       await request(app)
         .post('/api/v1/publishing/organic')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ planItemId: samplePlanItem._id.toString() });
 
       const logsRes = await request(app)
         .get('/api/v1/publishing/logs')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString());
 
       expect(logsRes.status).toBe(200);
@@ -359,7 +359,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       const logId = logsRes.body.data[0]._id;
       const retryRes = await request(app)
         .post(`/api/v1/publishing/logs/${logId}/retry`)
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString());
 
       expect(retryRes.status).toBe(200);
@@ -431,7 +431,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
     beforeEach(async () => {
       await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'conn_code_ads' });
     });
@@ -578,7 +578,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
     beforeEach(async () => {
       await request(app)
         .post('/api/v1/meta/callback')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'conn_code_worker' });
     });

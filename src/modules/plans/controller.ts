@@ -12,6 +12,7 @@ import {
   recoverReelSchema,
 } from './validation.js';
 import { planReelService } from './reelPlanning.js';
+import { recordReelStep } from './reelPeople.js';
 import { AppError } from '../../utils/AppError.js';
 
 export class PlanController {
@@ -157,6 +158,7 @@ export class PlanController {
 
     const validated = updatePlanItemSchema.parse(req.body);
     const item = await planService.updatePlanItem(orgId, req.params.id, validated);
+    if (validated.scheduledDate || validated.scheduledTime || validated.timezone) await recordReelStep(orgId, req.params.id, 'scheduled', req.user?.userId);
 
     res.status(200).json({
       success: true,
@@ -169,6 +171,7 @@ export class PlanController {
     if (!orgId) throw AppError.unauthorized('Organization context required');
     const validated = planItemReelSchema.parse(req.body);
     const item = await planReelService.setReel(orgId, req.params.id, validated);
+    await recordReelStep(orgId, req.params.id, 'created', req.user?.userId, { onlyIfMissing: true });
     res.status(200).json({ success: true, data: item });
   }
 
@@ -177,6 +180,8 @@ export class PlanController {
     if (!orgId) throw AppError.unauthorized('Organization context required');
     const validated = scheduleReelSchema.parse(req.body);
     const item = await planReelService.scheduleFromVideo(orgId, validated);
+    await recordReelStep(orgId, item!._id, 'created', req.user?.userId, { onlyIfMissing: true });
+    await recordReelStep(orgId, item!._id, 'scheduled', req.user?.userId);
     res.status(201).json({ success: true, data: item, meta: { message: 'Added to the calendar' } });
   }
 
@@ -185,6 +190,7 @@ export class PlanController {
     if (!orgId) throw AppError.unauthorized('Organization context required');
     const validated = recoverReelSchema.parse(req.body);
     const item = await planReelService.recover(orgId, req.params.id, validated, req.user?.email || 'User');
+    await recordReelStep(orgId, req.params.id, 'scheduled', req.user?.userId);
     res.status(200).json({ success: true, data: item, meta: { message: 'New time saved. Send it for approval again.' } });
   }
 
@@ -200,6 +206,9 @@ export class PlanController {
     const userId = req.user?.userId;
     if (!orgId || !userId) throw AppError.unauthorized('Organization context required');
     const result = await planReelService.requestApproval(orgId, req.params.id, req.user?.email || 'User', userId);
+    await recordReelStep(orgId, req.params.id, 'submitted', userId);
+    // nobody changed the time since the item was made: the person submitting it is the one scheduling it
+    await recordReelStep(orgId, req.params.id, 'scheduled', userId, { onlyIfMissing: true });
     res.status(200).json({ success: true, data: result.item, meta: { approvalId: result.approvalId, message: 'Sent for approval' } });
   }
 
@@ -209,6 +218,7 @@ export class PlanController {
 
     const validated = reschedulePlanItemSchema.parse(req.body);
     const item = await planService.reschedulePlanItem(orgId, req.params.id, validated);
+    await recordReelStep(orgId, req.params.id, 'scheduled', req.user?.userId);
 
     res.status(200).json({
       success: true,

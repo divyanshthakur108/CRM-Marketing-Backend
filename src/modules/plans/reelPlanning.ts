@@ -60,6 +60,12 @@ export function dropReelApproval(item: IPlanItem): boolean {
   item.reel.approvedHash = undefined;
   item.reel.approvedAt = undefined;
   item.reel.approvedBy = undefined;
+  if (item.reel.people?.approvedBy) {
+    // the name goes with the approval it belonged to
+    const rest = { ...item.reel.people };
+    delete rest.approvedBy;
+    item.reel.people = rest;
+  }
   if (had) item.approvalStatus = 'DRAFT';
   if (item.publishStatus === 'SCHEDULED') item.publishStatus = 'UNSCHEDULED';
   return had;
@@ -164,7 +170,8 @@ class PlanReelService {
 
     const before = reelContentHash(item);
     item.reel = {
-      ...(item.reel ? { publicationId: item.reel.publicationId } : {}),
+      // the history of the item survives a change of video or text
+      ...(item.reel ? { publicationId: item.reel.publicationId, people: item.reel.people, log: item.reel.log } : {}),
       mediaId: media.mediaId,
       mediaKey: media.key,
       mediaTitle: media.title,

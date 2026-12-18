@@ -57,6 +57,7 @@ export interface IPlanItemReel {
   uncertain?: boolean;
   claimedAt?: Date;
   attempts?: number;
+    people?: Partial<Record<`${'created' | 'submitted' | 'approved' | 'rejected' | 'scheduled' | 'published'}By`, { userId?: string; name: string; at: Date }>>;
   /** Short history of what the publishing worker did with this item (newest last, capped) */
   log?: Array<{ at: Date; event: string; detail?: string }>;
 }
@@ -231,6 +232,8 @@ const planItemSchema = new Schema<IPlanItem>(
       uncertain: { type: Boolean },
       claimedAt: { type: Date },
       attempts: { type: Number },
+      // who created, submitted, approved, scheduled and published it: { createdBy: { userId, name, at }, ... }
+      people: { type: Schema.Types.Mixed },
       log: {
         type: [{ _id: false, at: { type: Date }, event: { type: String }, detail: { type: String, maxlength: 400 } }],
         default: undefined,

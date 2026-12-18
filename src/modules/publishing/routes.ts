@@ -12,7 +12,7 @@ router.use(resolveTenant);
 
 router.post(
   '/organic',
-  authorize('campaigns:publish'),
+  authorize('social:publish'),
   asyncHandler((req: Request, res: Response) => publishingController.publishOrganicPost(req, res))
 );
 
@@ -24,7 +24,7 @@ router.get(
 
 router.post(
   '/logs/:id/retry',
-  authorize('campaigns:publish'),
+  authorize('social:publish'),
   asyncHandler((req: Request, res: Response) => publishingController.retryPublishingLog(req, res))
 );
 

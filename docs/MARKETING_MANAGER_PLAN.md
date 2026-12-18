@@ -1,6 +1,12 @@
 # Marketing Manager: implementation plan
 
-Status: step 1 is done and tested (`tests/invite_security.test.ts`). Steps 2 to 6 are not built.
+Status: steps 1 to 4 are done and tested (`tests/invite_security.test.ts`, `tests/manager_permissions.test.ts`,
+frontend `e2e/team_permissions.spec.ts`). Built differently from the text below: two permissions, `social:connect` and
+`social:publish`, held by owner and platform admin; a manager can never approve their own Reel; history is stored in
+`reel.people`. Step 5 is not built. Step 6 is done for the Facebook actions only.
+
+Open: Video Studio has no screen for managers (it is in the platform-admin Creative Lab); managers can still launch
+ad campaigns and, under the existing approval rules, approve creative that is not a Reel.
 
 ## What already exists (reuse, do not duplicate)
 

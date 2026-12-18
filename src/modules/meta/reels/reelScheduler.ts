@@ -7,6 +7,7 @@ import { Notification } from '../../../models/Notification.js';
 import { IPlanItem, PlanItem } from '../../../models/PlanItem.js';
 import { ReelPublication, IReelPublication } from '../../../models/ReelPublication.js';
 import { REEL_SELECT, isReelApproved } from '../../plans/reelPlanning.js';
+import { recordReelStep } from '../../plans/reelPeople.js';
 import { reelPublishingService, resolveReelFile } from './reelPublishingService.js';
 import { checkReelFile, ReelFormatResult } from './reelFormatCheck.js';
 
@@ -312,7 +313,10 @@ export class ReelScheduler {
     const base = { _id: item._id, organizationId: item.organizationId, publishStatus: 'PUBLISHING' as const };
     if (rec.state === 'PUBLISHED') {
       const r = await PlanItem.updateOne(base, { $set: { publishStatus: 'PUBLISHED', externalPostId: rec.videoId, 'reel.uncertain': false }, $unset: { 'reel.lastError': '', 'reel.lastErrorCode': '' } });
-      if (r.modifiedCount) await this.log(item._id, 'published', `Facebook video ${rec.videoId}`);
+      if (r.modifiedCount) {
+        await this.log(item._id, 'published', `Facebook video ${rec.videoId}`);
+        await recordReelStep(item.organizationId, item._id, 'published');
+      }
     } else if (rec.state === 'FAILED') {
       const code = rec.errorCode;
       const msg = code && RATE_LIMIT_CODES.includes(code) ? 'Facebook is limiting how many Reels this Page can post right now. Try again later.' : rec.errorMessage || 'Facebook did not accept the Reel.';
