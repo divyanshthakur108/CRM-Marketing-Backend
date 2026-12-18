@@ -30,7 +30,7 @@ const flag = (name: string) => /^(1|true|on)$/i.test(process.env[name] || '');
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'unknown error');
 
 /** Real Meta is used only when the server owner has switched it on */
-function assertLiveAllowed(name: 'META_ADS_ENABLED' | 'META_ADS_ACTIVATION_ENABLED') {
+function assertLiveAllowed(name: 'META_ADS_ENABLED' | 'META_ADS_WRITES_ENABLED' | 'META_ADS_ACTIVATION_ENABLED') {
   if (live() && !flag(name)) {
     throw new AppError(403, 'META_ADS_DISABLED', `Real Meta ads are switched off on this server (${name} is not true)`);
   }
@@ -168,6 +168,7 @@ async function uploadMedia(campaign: ICampaign, creative: ICreative, auth: { acc
 /** Creates the campaign, ad set, creative and ad, all PAUSED. Finished steps are never repeated. */
 async function push(campaign: ICampaign): Promise<ICampaign> {
   assertLiveAllowed('META_ADS_ENABLED');
+  assertLiveAllowed('META_ADS_WRITES_ENABLED');
   const orgId = String(campaign.organizationId);
   const creative = await approvedCreative(orgId, campaign.creativeId);
   const access = await adsAccess(campaign.organizationId);
@@ -326,6 +327,7 @@ export const adCampaignService = {
       throw new AppError(409, 'CAMPAIGN_CHANGED', 'The campaign changed since you opened it. Check it again.');
     }
     assertLiveAllowed('META_ADS_ENABLED');
+    assertLiveAllowed('META_ADS_WRITES_ENABLED');
     await approvedCreative(organizationId, campaign.creativeId);
     await assertWithinBudget(campaign);
 
@@ -371,6 +373,7 @@ export const adCampaignService = {
       throw new AppError(409, 'CAMPAIGN_INCOMPLETE', 'This campaign is not fully created on Meta yet. Retry it first.');
     }
     assertLiveAllowed('META_ADS_ACTIVATION_ENABLED');
+    assertLiveAllowed('META_ADS_WRITES_ENABLED');
     await approvedCreative(organizationId, campaign.creativeId);
     await assertWithinBudget(campaign);
     const { accessToken, adAccountId } = await adsAccess(campaign.organizationId);

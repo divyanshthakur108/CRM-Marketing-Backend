@@ -16,7 +16,8 @@ The status shown is the one Meta confirmed. If Meta does not confirm a pause, Re
 
 ## Safety switches (server `.env`)
 
-    META_ADS_ENABLED=false             # true: approved campaigns are really created on Meta (paused)
+    META_ADS_ENABLED=false             # true: the ad account can be connected
+    META_ADS_WRITES_ENABLED=false      # true: approved campaigns are really created on Meta (paused)
     META_ADS_ACTIVATION_ENABLED=false  # true: the owner can really switch them on (spends money)
     META_ADS_MAX_DAILY_BUDGET=5000     # per campaign, in the ad account's currency
     META_ADS_SCHEDULER_ENABLED=false   # true: automatic start and result refresh, every 5 minutes
@@ -36,7 +37,7 @@ card on the Connections page. Add to the server `.env` yourself:
     META_ADS_ALLOWED_ACCOUNT_IDS=act_1899866407709556
     META_ADS_LOGIN_CONFIG_SYSTEM_USER=false   # true if the configuration issues a system-user token
 
-`META_ADS_ENABLED=true` is needed even to connect. It does not allow spending.
+`META_ADS_ENABLED=true` is needed to connect. With `META_ADS_WRITES_ENABLED=false` nothing is created or activated.
 
 ## Meta dashboard
 

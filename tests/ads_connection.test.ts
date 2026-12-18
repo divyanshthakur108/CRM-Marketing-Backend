@@ -200,6 +200,24 @@ describe('Meta Ads connection, automatic activation and results', () => {
     });
   });
 
+  it('leaves a campaign waiting when only the connection switch is on', async () => {
+    const c = (await request(app).post('/api/v1/campaigns').set(as('manager')).send(draft())).body.data;
+    await request(app).post(`/api/v1/campaigns/${c._id}/submit`).set(as('manager'));
+    const was = env.META_ADAPTER;
+    env.META_ADAPTER = 'meta';
+    process.env.META_ADS_ENABLED = 'true';
+    try {
+      const res = await request(app).post(`/api/v1/campaigns/${c._id}/approve`).set(as('owner')).send({ revision: c.revision });
+      expect(res.status).toBe(403);
+      expect(res.body.error.message).toContain('META_ADS_WRITES_ENABLED');
+    } finally {
+      env.META_ADAPTER = was;
+      process.env.META_ADS_ENABLED = 'false';
+    }
+    expect((await Campaign.findById(c._id))!.approvalStatus).toBe('PENDING');
+    expect(mockMetaAdapter.sent).toHaveLength(0);
+  });
+
   describe('results and media', () => {
     it('reads spend, impressions, clicks and leads from Meta', async () => {
       const c = await approved();

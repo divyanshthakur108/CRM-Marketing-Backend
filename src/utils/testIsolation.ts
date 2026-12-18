@@ -51,6 +51,7 @@ Object.assign(process.env, {
   ADMIN_PASSWORD: 'AdminPassword123!',
   META_ADAPTER: 'mock',
   META_ADS_ENABLED: 'false',
+  META_ADS_WRITES_ENABLED: 'false',
   META_ADS_ACTIVATION_ENABLED: 'false',
   META_ADS_SCHEDULER_ENABLED: 'false',
   META_ADS_ALLOWED_ACCOUNT_IDS: '',

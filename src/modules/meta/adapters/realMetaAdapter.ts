@@ -236,7 +236,16 @@ export class RealMetaAdapter implements IMetaAdapter {
   }
 
   /** Ads writes: form fields in the body, so the token never appears in an address */
+  /** Everything that creates, changes or starts an ad passes here. Off unless switched on by itself. */
+  private assertAdsWritesAllowed() {
+    if (!/^(1|true|on)$/i.test(process.env.META_ADS_WRITES_ENABLED || '')) {
+      throw new Error('Advertising writes are blocked on this server (META_ADS_WRITES_ENABLED is not true)');
+    }
+  }
+
   private async adsPost<T>(path: string, accessToken: string, fields: Record<string, unknown>, headers: Record<string, string> = {}): Promise<T> {
+    // pausing only ever stops spending, so it is let through
+    if (fields.status !== 'PAUSED' || Object.keys(fields).length > 1) this.assertAdsWritesAllowed();
     const form = new URLSearchParams({ access_token: accessToken, ...this.proof(accessToken) });
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined) form.set(key, typeof value === 'string' ? value : JSON.stringify(value));
@@ -346,6 +355,7 @@ export class RealMetaAdapter implements IMetaAdapter {
   }
 
   async uploadAdVideo(params: IMetaAdImageParams): Promise<{ videoId: string }> {
+    this.assertAdsWritesAllowed();
     if (!params.bytes?.length) throw new Error('There is no video file to upload');
     const form = new FormData();
     const fields = { access_token: params.accessToken, ...this.proof(params.accessToken), name: params.filename };

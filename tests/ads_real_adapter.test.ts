@@ -1,5 +1,5 @@
 /** What the real Meta code would send. fetch is replaced, so nothing leaves this computer. */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createHmac } from 'crypto';
 import { realMetaAdapter } from '../src/modules/meta/adapters/realMetaAdapter.js';
 import { loadAdImage } from '../src/modules/publishing/adMedia.js';
@@ -14,7 +14,12 @@ const stub = (body: unknown, ok = true) => {
 const sent = (fetchMock: ReturnType<typeof stub>) => new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body));
 
 describe('real Meta ads requests', () => {
+  beforeEach(() => {
+    process.env.META_ADS_WRITES_ENABLED = 'true';
+  });
+
   afterEach(() => {
+    delete process.env.META_ADS_WRITES_ENABLED;
     vi.unstubAllGlobals();
     delete process.env.META_APP_SECRET;
   });
@@ -103,5 +108,19 @@ describe('real Meta ads requests', () => {
     const story = JSON.parse(sent(fetchMock).get('object_story_spec')!);
     expect(story.video_data).toMatchObject({ video_id: 'v1', image_url: 'https://example.test/t.jpg' });
     expect(story.link_data).toBeUndefined();
+  });
+
+  it('sends nothing that creates or activates while writes are blocked', async () => {
+    delete process.env.META_ADS_WRITES_ENABLED;
+    const fetchMock = stub({ id: 'x' });
+    const blocked = /blocked/;
+    await expect(realMetaAdapter.createCampaign({ ...auth, name: 'n', objective: 'OUTCOME_TRAFFIC', specialAdCategories: ['HOUSING'], countries: ['IN'], status: 'PAUSED' })).rejects.toThrow(blocked);
+    await expect(realMetaAdapter.uploadAdImage({ ...auth, filename: 'a.jpg', bytes: Buffer.from('p') })).rejects.toThrow(blocked);
+    await expect(realMetaAdapter.uploadAdVideo({ ...auth, filename: 'a.mp4', bytes: Buffer.from('v') })).rejects.toThrow(blocked);
+    await expect(realMetaAdapter.setObjectStatus('TEST_TOKEN', 'c1', 'ACTIVE')).rejects.toThrow(blocked);
+    expect(fetchMock).not.toHaveBeenCalled();
+    // stopping spend is never blocked
+    await realMetaAdapter.setObjectStatus('TEST_TOKEN', 'c1', 'PAUSED');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
