@@ -489,6 +489,18 @@ async function bootstrap() {
     logger.info('Audit sessions written.');
   }
 
+  // Ads demo (only when AUDIT_ADS=1): an approved picture and a Meta ads budget for this month and the next
+  if (process.env.AUDIT_ADS === '1') {
+    await Creative.updateOne({ _id: creative._id }, { approvalStatus: 'APPROVED' });
+    for (const offset of [0, 1]) {
+      const d = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + offset, 1));
+      await Budget.create({
+        organizationId: org._id, month: d.getUTCMonth() + 1, year: d.getUTCFullYear(), overallCap: 100000, currency: 'INR',
+        projectAllocations: [{ projectId: project._id, projectName: project.name, amount: 50000, metaAds: 50000 }],
+      });
+    }
+  }
+
   // Start Express HTTP Server (this computer only)
   const app = express();
   if (process.env.AUDIT_REELS === '1') {

@@ -17,6 +17,7 @@ import {
   PublishedPost,
   MetaConnection,
   Job,
+  Budget,
 } from '../src/models/index.js';
 import { initAllIndexes } from '../src/models/initIndexes.js';
 import { encryptToken, decryptToken } from '../src/utils/crypto.js';
@@ -24,6 +25,12 @@ import { mockMetaAdapter } from '../src/modules/meta/adapters/mockMetaAdapter.js
 import { publishingService } from '../src/modules/publishing/publishingService.js';
 import { jobQueue } from '../src/queue/jobQueue.js';
 import { processNextJob } from '../src/worker.js';
+
+const schedule = () => ({
+  startDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+  endDate: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+  destinationUrl: 'https://example.test/visit',
+});
 
 describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
   let app: Express;
@@ -434,23 +441,33 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
         .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ code: 'conn_code_ads' });
+      await Budget.deleteMany({});
+      for (const offset of [0, 1]) {
+        const d = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + offset, 1));
+        await Budget.create({
+          organizationId: orgA._id,
+          month: d.getUTCMonth() + 1,
+          year: d.getUTCFullYear(),
+          overallCap: 200000,
+          projectAllocations: [{ projectId: sampleProject._id, projectName: sampleProject.name, amount: 100000, metaAds: 100000 }],
+        });
+      }
     });
 
     it('deploys paid ad through 4 steps: CAMPAIGN -> AD_SET -> CREATIVE -> AD starting in PAUSED state', async () => {
       const res = await request(app)
         .post('/api/v1/campaigns/deploy')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({
           projectId: sampleProject._id.toString(),
           creativeId: sampleCreative._id.toString(),
+          ...schedule(),
           name: 'Skyline Crown Phase 1 Launch',
           dailyBudget: 3000,
-          objective: 'LEAD_GEN',
           targeting: {
             minAge: 18,
             maxAge: 65,
-            cities: ['Gurugram', 'New Delhi'],
           },
         });
 
@@ -480,11 +497,12 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Trigger deployment
       const initialRes = await request(app)
         .post('/api/v1/campaigns/deploy')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({
           projectId: sampleProject._id.toString(),
           creativeId: sampleCreative._id.toString(),
+          ...schedule(),
           name: 'Timeout Resumption Test Campaign',
           dailyBudget: 3500,
         });
@@ -517,7 +535,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // 3. Resume deployment via API
       const resumeRes = await request(app)
         .post(`/api/v1/campaigns/${failedCampaign!._id}/resume`)
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString());
 
       expect(resumeRes.status).toBe(200);
@@ -540,11 +558,12 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Deploy valid campaign
       const deployRes = await request(app)
         .post('/api/v1/campaigns/deploy')
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({
           projectId: sampleProject._id.toString(),
           creativeId: sampleCreative._id.toString(),
+          ...schedule(),
           name: 'Status Toggle Campaign',
           dailyBudget: 2000,
         });
@@ -555,7 +574,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Activate
       const activateRes = await request(app)
         .patch(`/api/v1/campaigns/${campaignId}/status`)
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ status: 'ACTIVE' });
 
@@ -565,7 +584,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
       // Pause again
       const pauseRes = await request(app)
         .patch(`/api/v1/campaigns/${campaignId}/status`)
-        .set('Authorization', `Bearer ${managerTokenA}`)
+        .set('Authorization', `Bearer ${ownerTokenA}`)
         .set('X-Organization-Id', orgA._id.toString())
         .send({ status: 'PAUSED' });
 

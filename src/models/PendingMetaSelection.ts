@@ -9,6 +9,7 @@ export interface IPendingMetaSelection extends Document {
   pages: Array<{ id: string; name: string; accessToken: string }>;
   adAccount?: { id: string; name: string; currency: string };
   instagram?: { id: string; handle: string };
+  adToken?: string;
   createdAt: Date;
 }
 
@@ -17,6 +18,7 @@ const schema = new Schema<IPendingMetaSelection>({
   pages: [{ _id: false, id: String, name: String, accessToken: String }],
   adAccount: { _id: false, id: String, name: String, currency: String },
   instagram: { _id: false, id: String, handle: String },
+  adToken: String,
   createdAt: { type: Date, default: Date.now, expires: 600 },
 });
 

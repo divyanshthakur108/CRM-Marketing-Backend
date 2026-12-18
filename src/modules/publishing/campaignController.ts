@@ -1,71 +1,79 @@
 import { Request, Response } from 'express';
 import { publishingService } from './publishingService.js';
+import { adCampaignService, Actor } from './adCampaignService.js';
+import { hasPermission } from '../../config/permissions.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
 
-export class CampaignController {
+const orgOf = (req: Request): string => {
+  const orgId = req.organizationId;
+  if (!orgId) throw AppError.badRequest('Organization context is required');
+  return orgId;
+};
+const actorOf = (req: Request): Actor => ({ userId: req.user!.userId, email: req.user!.email });
+const mayAuthorizeSpend = (req: Request) =>
+  Boolean(req.user?.isPlatformAdmin || (req.membership?.role && hasPermission(req.membership.role, 'ads:authorize')));
+
+export const campaignController = {
   async getCampaigns(req: Request, res: Response) {
-    const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
-    if (!orgId) {
-      throw AppError.badRequest('Organization context is required');
-    }
-    const { status } = req.query as { status?: string };
-    const campaigns = await publishingService.getCampaigns(orgId, status);
+    const campaigns = await publishingService.getCampaigns(orgOf(req), req.query.status as string | undefined);
     return sendSuccess(res, campaigns, 200, { message: 'Campaigns retrieved successfully' });
-  }
+  },
 
-  async deployCampaign(req: Request, res: Response) {
-    const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
-    if (!orgId) {
-      throw AppError.badRequest('Organization context is required');
-    }
-    const { projectId, planItemId, creativeId, name, dailyBudget, objective, targeting } = req.body;
+  async prepare(req: Request, res: Response) {
+    const campaign = await adCampaignService.prepare(orgOf(req), req.body, actorOf(req));
+    return sendSuccess(res, campaign, 201, { message: 'Campaign saved as a draft' });
+  },
 
-    if (!projectId || !creativeId || !name || dailyBudget === undefined) {
-      throw AppError.badRequest('projectId, creativeId, name, and dailyBudget are required');
-    }
+  /** Kept for older callers: it can no longer skip the owner */
+  async deploy(req: Request, res: Response) {
+    const org = orgOf(req);
+    const actor = actorOf(req);
+    const draft = await adCampaignService.prepare(org, req.body, actor);
+    const submitted = await adCampaignService.submit(org, String(draft._id), actor);
+    const campaign = mayAuthorizeSpend(req) ? await adCampaignService.approve(org, String(draft._id), submitted.revision, actor) : submitted;
+    const message = campaign.approvalStatus === 'APPROVED' ? 'Campaign created on Meta, paused' : 'Campaign sent to the owner for approval';
+    return sendSuccess(res, campaign, 201, { message });
+  },
 
-    const campaign = await publishingService.deployPaidAdCampaign(orgId, {
-      projectId,
-      planItemId,
-      creativeId,
-      name,
-      dailyBudget: Number(dailyBudget),
-      objective,
-      targeting,
-    });
+  async edit(req: Request, res: Response) {
+    return sendSuccess(res, await adCampaignService.edit(orgOf(req), req.params.id, req.body, actorOf(req)), 200);
+  },
 
-    return sendSuccess(res, campaign, 201, { message: 'Paid ad campaign deployed successfully' });
-  }
+  async submit(req: Request, res: Response) {
+    return sendSuccess(res, await adCampaignService.submit(orgOf(req), req.params.id, actorOf(req)), 200);
+  },
 
-  async resumeCampaign(req: Request, res: Response) {
-    const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
-    if (!orgId) {
-      throw AppError.badRequest('Organization context is required');
-    }
-    const { id } = req.params;
+  async approve(req: Request, res: Response) {
+    const campaign = await adCampaignService.approve(orgOf(req), req.params.id, req.body?.revision, actorOf(req));
+    return sendSuccess(res, campaign, 200, { message: 'Approved and created on Meta, paused' });
+  },
 
-    const campaign = await publishingService.resumeCampaignDeployment(orgId, id);
-    return sendSuccess(res, campaign, 200, {
-      message: 'Campaign deployment resumed and completed successfully',
-    });
-  }
+  async reject(req: Request, res: Response) {
+    return sendSuccess(res, await adCampaignService.reject(orgOf(req), req.params.id, req.body?.reason, actorOf(req)), 200);
+  },
+
+  async resume(req: Request, res: Response) {
+    const campaign = await adCampaignService.resume(orgOf(req), req.params.id);
+    return sendSuccess(res, campaign, 200, { message: 'Campaign deployment resumed and completed successfully' });
+  },
 
   async updateStatus(req: Request, res: Response) {
-    const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
-    if (!orgId) {
-      throw AppError.badRequest('Organization context is required');
-    }
-    const { id } = req.params;
     const { status } = req.body;
-
-    if (!['ACTIVE', 'PAUSED'].includes(status)) {
-      throw AppError.badRequest('Status must be either ACTIVE or PAUSED');
+    if (!['ACTIVE', 'PAUSED'].includes(status)) throw AppError.badRequest('Status must be either ACTIVE or PAUSED');
+    if (status === 'ACTIVE' && !mayAuthorizeSpend(req)) {
+      throw AppError.forbidden('Only the owner can activate a campaign', 'INSUFFICIENT_PERMISSIONS');
     }
+    const run = status === 'ACTIVE' ? adCampaignService.activate : adCampaignService.pause;
+    const campaign = await run(orgOf(req), req.params.id, actorOf(req));
+    return sendSuccess(res, campaign, 200, { message: `Campaign status updated to ${campaign.status}` });
+  },
 
-    const campaign = await publishingService.updateCampaignStatus(orgId, id, status);
-    return sendSuccess(res, campaign, 200, { message: `Campaign status updated to ${status}` });
-  }
-}
+  async sync(req: Request, res: Response) {
+    return sendSuccess(res, await adCampaignService.sync(orgOf(req), req.params.id), 200);
+  },
 
-export const campaignController = new CampaignController();
+  async cities(req: Request, res: Response) {
+    return sendSuccess(res, await adCampaignService.searchCities(orgOf(req), String(req.query.q || '')), 200);
+  },
+};

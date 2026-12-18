@@ -69,13 +69,14 @@ export async function processNextJob(queueName: string = 'media-rendering'): Pro
       );
       return completed || job;
     } else if (job.jobType === 'PUBLISH_PAID_AD') {
-      const { publishingService } = await import('./modules/publishing/publishingService.js');
+      const { adCampaignService } = await import('./modules/publishing/adCampaignService.js');
       const { campaignId, organizationId } = job.payload as {
         campaignId: string;
         organizationId: string;
       };
 
-      const campaign = await publishingService.resumeCampaignDeployment(organizationId, campaignId);
+      // only an owner-approved campaign can be continued
+      const campaign = await adCampaignService.resume(organizationId, campaignId);
       const completed = await jobQueue.completeJob(job._id, {
         campaignId: campaign._id.toString(),
         metaCampaignId: campaign.metaCampaignId,

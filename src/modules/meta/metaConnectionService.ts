@@ -14,6 +14,7 @@ export type CallbackOutcome =
   | { kind: 'select_page'; selectionId: string; pages: Array<{ id: string; name: string }> };
 
 interface ChosenAccounts {
+  adToken?: string;
   page: { id: string; name: string; accessToken: string };
   adAccount?: { id: string; name: string; currency: string };
   instagram?: { id: string; handle: string };
@@ -67,11 +68,12 @@ export class MetaConnectionService {
         pages: pages.map((p) => ({ id: p.id, name: p.name, accessToken: encryptToken(p.accessToken) })),
         adAccount,
         instagram,
+        adToken: result.accessToken ? encryptToken(result.accessToken) : undefined,
       });
       return { kind: 'select_page', selectionId: String(pending._id), pages: pages.map((p) => ({ id: p.id, name: p.name })) };
     }
 
-    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram });
+    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram, adToken: result.accessToken });
     return { kind: 'connected' };
   }
 
@@ -88,6 +90,7 @@ export class MetaConnectionService {
       page: { id: chosen.id, name: chosen.name, accessToken: decryptTokenWithFallback(chosen.accessToken) },
       adAccount: pending.adAccount,
       instagram: pending.instagram,
+      adToken: pending.adToken ? decryptTokenWithFallback(pending.adToken) : undefined,
     });
     await PendingMetaSelection.deleteOne({ _id: pending._id });
   }
@@ -95,7 +98,7 @@ export class MetaConnectionService {
   private async completeConnection(organizationId: string, chosen: ChosenAccounts): Promise<IMetaConnection> {
     const live = env.META_ADAPTER === 'meta';
     const adapter = getMetaAdapter();
-    const { page, adAccount, instagram } = chosen;
+    const { page, adAccount, instagram, adToken } = chosen;
 
     // Ask Facebook about the Page token itself: refuse a token that is already invalid, and keep its real expiry
     let expiresAt: Date | undefined;
@@ -119,7 +122,7 @@ export class MetaConnectionService {
     const set: Record<string, unknown> = {
       facebookPage: { pageId: page.id, pageName: page.name, accessToken: encryptToken(page.accessToken), connected: true },
       instagramAccount: { accountId: instagram?.id || '', handle: instagram?.handle || '', connected: Boolean(instagram) },
-      adAccount: { accountId: adAccount?.id || '', name: adAccount?.name || '', currency: adAccount?.currency || 'INR', connected: Boolean(adAccount) },
+      adAccount: { accountId: adAccount?.id || '', name: adAccount?.name || '', currency: adAccount?.currency || 'INR', connected: Boolean(adAccount), accessToken: adAccount && adToken ? encryptToken(adToken) : '' },
       systemUserActive: true,
       reconnectRequired: false,
     };
@@ -211,6 +214,7 @@ export class MetaConnectionService {
           'facebookPage.pageName': '',
           'instagramAccount.connected': false,
           'adAccount.connected': false,
+          'adAccount.accessToken': '',
           systemUserActive: false,
         },
       }

@@ -16,22 +16,17 @@ router.get(
   asyncHandler((req: Request, res: Response) => campaignController.getCampaigns(req, res))
 );
 
-router.post(
-  '/deploy',
-  authorize('campaigns:publish'),
-  asyncHandler((req: Request, res: Response) => campaignController.deployCampaign(req, res))
-);
-
-router.post(
-  '/:id/resume',
-  authorize('campaigns:publish'),
-  asyncHandler((req: Request, res: Response) => campaignController.resumeCampaign(req, res))
-);
-
-router.patch(
-  '/:id/status',
-  authorize('campaigns:publish'),
-  asyncHandler((req: Request, res: Response) => campaignController.updateStatus(req, res))
-);
+// Preparing needs campaigns:publish; anything that can lead to spending needs ads:authorize (owner and platform admin)
+router.get('/locations/cities', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.cities(req, res)));
+router.post('/', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.prepare(req, res)));
+router.post('/deploy', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.deploy(req, res)));
+router.patch('/:id', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.edit(req, res)));
+router.post('/:id/submit', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.submit(req, res)));
+router.post('/:id/approve', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.approve(req, res)));
+router.post('/:id/reject', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.reject(req, res)));
+router.post('/:id/resume', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.resume(req, res)));
+router.post('/:id/sync', authorize('campaigns:read'), asyncHandler((req: Request, res: Response) => campaignController.sync(req, res)));
+// activating also needs ads:authorize (checked in the controller); pausing stops spending, so preparers may do it
+router.patch('/:id/status', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.updateStatus(req, res)));
 
 export const campaignsRouter = router;

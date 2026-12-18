@@ -6,13 +6,15 @@ import {
   IMetaAdSetParams,
   IMetaAdCreativeParams,
   IMetaAdParams,
+  IMetaAdImageParams,
+  IMetaObjectStatus,
   IMetaExchangeResult,
   IMetaTokenInfo,
 } from './meta.adapter.interface.js';
 
 export class MockMetaAdapter implements IMetaAdapter {
   private idCounter = 1000;
-  public simulateFailureOnStep: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD' | 'ORGANIC' | null = null;
+  public simulateFailureOnStep: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD' | 'ORGANIC' | 'STATUS' | null = null;
   public simulatedErrorMessage: string = 'Simulated Meta API 504 Gateway Timeout';
 
   // Call tracking for assertions in tests
@@ -25,6 +27,8 @@ export class MockMetaAdapter implements IMetaAdapter {
   };
 
   public resetCallCounts(): void {
+    this.sent = [];
+    this.statuses.clear();
     this.calls = {
       campaign: 0,
       adSet: 0,
@@ -36,7 +40,7 @@ export class MockMetaAdapter implements IMetaAdapter {
   }
 
   public setSimulatedFailure(
-    step: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD' | 'ORGANIC' | null,
+    step: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD' | 'ORGANIC' | 'STATUS' | null,
     errorMessage: string = 'Simulated Meta API 504 Gateway Timeout'
   ): void {
     this.simulateFailureOnStep = step;
@@ -100,48 +104,67 @@ export class MockMetaAdapter implements IMetaAdapter {
     };
   }
 
-  async createCampaign(_params: IMetaCampaignParams): Promise<{ campaignId: string }> {
+  /** Test hook: what was sent for each step, and the state each simulated object is in */
+  sent: Array<{ step: string; params: Record<string, unknown> }> = [];
+  statuses = new Map<string, string>();
+
+  private record(step: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD', params: object): void {
+    if (this.simulateFailureOnStep === step) {
+      throw new Error(this.simulatedErrorMessage);
+    }
+    const rest: Record<string, unknown> = { ...(params as Record<string, unknown>) };
+    delete rest.accessToken;
+    this.sent.push({ step, params: rest });
+  }
+
+  private newObject(prefix: string): string {
+    const id = `${prefix}_${++this.idCounter}_${Date.now().toString(36)}`;
+    this.statuses.set(id, 'PAUSED');
+    return id;
+  }
+
+  async createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }> {
     this.calls.campaign++;
-
-    if (this.simulateFailureOnStep === 'CAMPAIGN') {
-      throw new Error(this.simulatedErrorMessage);
-    }
-
-    const campaignId = `mock_camp_${++this.idCounter}`;
-    return { campaignId };
+    this.record('CAMPAIGN', params);
+    return { campaignId: this.newObject('mock_camp') };
   }
 
-  async createAdSet(_params: IMetaAdSetParams): Promise<{ adSetId: string }> {
+  async createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }> {
     this.calls.adSet++;
-
-    if (this.simulateFailureOnStep === 'AD_SET') {
-      throw new Error(this.simulatedErrorMessage);
-    }
-
-    const adSetId = `mock_adset_${++this.idCounter}`;
-    return { adSetId };
+    this.record('AD_SET', params);
+    return { adSetId: this.newObject('mock_adset') };
   }
 
-  async createAdCreative(_params: IMetaAdCreativeParams): Promise<{ creativeId: string }> {
+  async uploadAdImage(_params: IMetaAdImageParams): Promise<{ imageHash: string }> {
+    return { imageHash: `mock_hash_${++this.idCounter}` };
+  }
+
+  async createAdCreative(params: IMetaAdCreativeParams): Promise<{ creativeId: string }> {
     this.calls.creative++;
-
-    if (this.simulateFailureOnStep === 'CREATIVE') {
-      throw new Error(this.simulatedErrorMessage);
-    }
-
-    const creativeId = `mock_crea_${++this.idCounter}`;
-    return { creativeId };
+    this.record('CREATIVE', params);
+    return { creativeId: `mock_crea_${++this.idCounter}` };
   }
 
-  async createAd(_params: IMetaAdParams): Promise<{ adId: string }> {
+  async createAd(params: IMetaAdParams): Promise<{ adId: string }> {
     this.calls.ad++;
+    this.record('AD', params);
+    return { adId: this.newObject('mock_ad') };
+  }
 
-    if (this.simulateFailureOnStep === 'AD') {
+  async setObjectStatus(_accessToken: string, objectId: string, status: 'ACTIVE' | 'PAUSED'): Promise<void> {
+    if (this.simulateFailureOnStep === 'STATUS') {
       throw new Error(this.simulatedErrorMessage);
     }
+    this.statuses.set(objectId, status);
+  }
 
-    const adId = `mock_ad_${++this.idCounter}`;
-    return { adId };
+  async getObjectStatus(_accessToken: string, objectId: string): Promise<IMetaObjectStatus> {
+    const status = this.statuses.get(objectId) || 'PAUSED';
+    return { status, effectiveStatus: status };
+  }
+
+  async searchCities(_accessToken: string, query: string) {
+    return [{ key: '1017', name: query, region: 'Simulated', countryCode: 'IN' }];
   }
 }
 

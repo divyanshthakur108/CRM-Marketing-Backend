@@ -12,42 +12,64 @@ export interface IMetaPostResult {
   permalinkUrl: string;
 }
 
-export interface IMetaCampaignParams {
+/** Every ads call carries the client's own token; it is never logged */
+export interface IMetaAdsAuth {
+  accessToken: string;
   adAccountId: string;
+}
+
+export interface IMetaCampaignParams extends IMetaAdsAuth {
   name: string;
   objective: string;
   specialAdCategories: string[];
-  status: 'PAUSED' | 'ACTIVE';
+  countries: string[];
+  status: 'PAUSED';
+  idempotencyKey: string;
 }
 
-export interface IMetaAdSetParams {
-  adAccountId: string;
+export interface IMetaAdSetParams extends IMetaAdsAuth {
   campaignId: string;
   name: string;
+  /** In whole currency units; the adapter converts to the minor unit */
   dailyBudget: number;
-  targeting: Record<string, unknown>;
-  billingEvent?: string;
-  optimizationGoal?: string;
-  status: 'PAUSED' | 'ACTIVE';
+  startTime?: string;
+  endTime: string;
+  billingEvent: string;
+  optimizationGoal: string;
+  destinationType?: string;
+  pageId: string;
+  countries: string[];
+  cities: Array<{ key: string; radiusKm: number }>;
+  status: 'PAUSED';
 }
 
-export interface IMetaAdCreativeParams {
-  adAccountId: string;
+export interface IMetaAdImageParams extends IMetaAdsAuth {
+  filename: string;
+  /** Empty in simulated mode */
+  bytes?: Buffer;
+}
+
+export interface IMetaAdCreativeParams extends IMetaAdsAuth {
   name: string;
   pageId: string;
   message: string;
-  imageUrl?: string;
-  videoId?: string;
+  imageHash: string;
   headline?: string;
-  callToAction?: string;
+  link: string;
+  callToAction: string;
+  leadFormId?: string;
 }
 
-export interface IMetaAdParams {
-  adAccountId: string;
+export interface IMetaAdParams extends IMetaAdsAuth {
   adSetId: string;
   creativeId: string;
   name: string;
-  status: 'PAUSED' | 'ACTIVE';
+  status: 'PAUSED';
+}
+
+export interface IMetaObjectStatus {
+  status: string;
+  effectiveStatus: string;
 }
 
 export interface IMetaExchangeResult {
@@ -74,6 +96,10 @@ export interface IMetaAdapter {
   publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult>;
   createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }>;
   createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }>;
+  uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string }>;
   createAdCreative(params: IMetaAdCreativeParams): Promise<{ creativeId: string }>;
   createAd(params: IMetaAdParams): Promise<{ adId: string }>;
+  setObjectStatus(accessToken: string, objectId: string, status: 'ACTIVE' | 'PAUSED'): Promise<void>;
+  getObjectStatus(accessToken: string, objectId: string): Promise<IMetaObjectStatus>;
+  searchCities(accessToken: string, query: string): Promise<Array<{ key: string; name: string; region?: string; countryCode: string }>>;
 }

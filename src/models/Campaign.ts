@@ -32,6 +32,24 @@ export interface ICampaign extends Document {
   specialAdCategories: string[];
   targeting?: Record<string, unknown>;
   needsAction: boolean;
+  approvalStatus: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  revision: number;
+  createdBy?: Types.ObjectId;
+  submittedBy?: Types.ObjectId;
+  submittedAt?: Date;
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+  rejectedReason?: string;
+  startDate?: string;
+  endDate?: string;
+  destinationUrl?: string;
+  leadFormId?: string;
+  locations?: { countries: string[]; cities: Array<{ key: string; name?: string; radiusKm: number }> };
+  metaImageHash?: string;
+  metaEffectiveStatus?: string;
+  metaCheckedAt?: Date;
+  dedupeKey?: string;
+  deployingAt?: Date;
   lastErrorStep?: string;
   lastErrorMessage?: string;
   jobId?: Types.ObjectId;
@@ -123,6 +141,25 @@ const campaignSchema = new Schema<ICampaign>(
       default: false,
       index: true,
     },
+    approvalStatus: { type: String, enum: ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED'], default: 'DRAFT' },
+    /** Goes up with every edit, so an approval always names the version that was seen */
+    revision: { type: Number, default: 1 },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    submittedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    submittedAt: Date,
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    approvedAt: Date,
+    rejectedReason: String,
+    startDate: String,
+    endDate: String,
+    destinationUrl: String,
+    leadFormId: String,
+    locations: { type: Schema.Types.Mixed },
+    metaImageHash: String,
+    metaEffectiveStatus: String,
+    metaCheckedAt: Date,
+    dedupeKey: String,
+    deployingAt: Date,
     lastErrorStep: {
       type: String,
     },
@@ -151,5 +188,10 @@ const campaignSchema = new Schema<ICampaign>(
 campaignSchema.index({ organizationId: 1, status: 1 });
 campaignSchema.index({ organizationId: 1, projectId: 1 });
 campaignSchema.index({ organizationId: 1, needsAction: 1 });
+// one live campaign per creative, goal, dates and link in each organization
+campaignSchema.index(
+  { organizationId: 1, dedupeKey: 1 },
+  { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } }
+);
 
 export const Campaign = model<ICampaign>('Campaign', campaignSchema);
