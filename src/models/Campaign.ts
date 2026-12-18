@@ -50,6 +50,11 @@ export interface ICampaign extends Document {
   metaCheckedAt?: Date;
   dedupeKey?: string;
   deployingAt?: Date;
+  adAccountId?: string;
+  autoActivate?: boolean;
+  activatedAt?: Date;
+  metaVideoId?: string;
+  metaThumbUrl?: string;
   lastErrorStep?: string;
   lastErrorMessage?: string;
   jobId?: Types.ObjectId;
@@ -160,6 +165,12 @@ const campaignSchema = new Schema<ICampaign>(
     metaCheckedAt: Date,
     dedupeKey: String,
     deployingAt: Date,
+    adAccountId: String,
+    /** The owner asked for it to start by itself on the start date */
+    autoActivate: { type: Boolean, default: false },
+    activatedAt: Date,
+    metaVideoId: String,
+    metaThumbUrl: String,
     lastErrorStep: {
       type: String,
     },

@@ -14,7 +14,6 @@ export interface IMetaConnection extends Document {
     connected: boolean;
   };
   adAccount: {
-    accessToken?: string;
     accountId: string;
     name: string;
     currency: string;
@@ -50,8 +49,6 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
       connected: { type: Boolean, default: false },
     },
     adAccount: {
-      /** Encrypted user token for the ads calls; never returned by normal queries */
-      accessToken: { type: String, select: false },
       accountId: { type: String, default: '' },
       name: { type: String, default: '' },
       currency: { type: String, default: 'INR' },

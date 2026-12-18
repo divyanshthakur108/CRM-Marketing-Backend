@@ -199,7 +199,8 @@ export class PublishingService {
 
     return Campaign.find(query)
       .sort({ createdAt: -1 })
-      .populate('projectId', 'name');
+      .populate('projectId', 'name')
+      .populate('creativeId', 'headline format renderedAssetUrl');
   }
 }
 

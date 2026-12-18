@@ -53,7 +53,11 @@ export interface IMetaAdCreativeParams extends IMetaAdsAuth {
   name: string;
   pageId: string;
   message: string;
-  imageHash: string;
+  /** Picture ads */
+  imageHash?: string;
+  /** Video ads: the uploaded video and its thumbnail */
+  videoId?: string;
+  imageUrl?: string;
   headline?: string;
   link: string;
   callToAction: string;
@@ -65,6 +69,19 @@ export interface IMetaAdParams extends IMetaAdsAuth {
   creativeId: string;
   name: string;
   status: 'PAUSED';
+}
+
+export interface IMetaAdAccount {
+  id: string;
+  name: string;
+  currency: string;
+}
+
+export interface IMetaInsights {
+  spend: number;
+  impressions: number;
+  clicks: number;
+  leads: number;
 }
 
 export interface IMetaObjectStatus {
@@ -96,7 +113,13 @@ export interface IMetaAdapter {
   publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult>;
   createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }>;
   createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }>;
-  uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string }>;
+  getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string>;
+  exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date }>;
+  /** `allowed` lists the only ad accounts this server may use */
+  listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]>;
+  uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string; url: string }>;
+  uploadAdVideo(params: IMetaAdImageParams): Promise<{ videoId: string }>;
+  getInsights(accessToken: string, objectId: string): Promise<IMetaInsights>;
   createAdCreative(params: IMetaAdCreativeParams): Promise<{ creativeId: string }>;
   createAd(params: IMetaAdParams): Promise<{ adId: string }>;
   setObjectStatus(accessToken: string, objectId: string, status: 'ACTIVE' | 'PAUSED'): Promise<void>;

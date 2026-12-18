@@ -6,6 +6,7 @@ import { env } from './config/env.js';
 import { initAllIndexes } from './models/initIndexes.js';
 import { rollingScheduler } from './scheduler/rollingScheduler.js';
 import { reelScheduler } from './modules/meta/reels/reelScheduler.js';
+import { adScheduler } from './modules/publishing/adScheduler.js';
 import { startWorkerLoop, stopWorker } from './worker.js';
 import { resumeJobs } from './modules/creativelab/clips/jobs.js';
 import { markStaleRenders } from './modules/creativelab/clips/timeline.js';
@@ -25,6 +26,7 @@ async function bootstrap() {
       rollingScheduler.startDailyScheduler();
       // Facebook Reels: does nothing unless META_REEL_SCHEDULER_ENABLED=true
       reelScheduler.start();
+      adScheduler.start();
       startWorkerLoop().catch((err) => logger.error({ err }, 'Worker loop error'));
       // photos that could not be analysed because every AI service was busy
       if (env.AI_FALLBACK_ENABLED) {
@@ -73,6 +75,7 @@ async function bootstrap() {
     // Stop rolling scheduler & worker loop
     rollingScheduler.stopDailyScheduler();
     reelScheduler.stop();
+    adScheduler.stop();
     stopWorker();
 
     server.close(async (err) => {

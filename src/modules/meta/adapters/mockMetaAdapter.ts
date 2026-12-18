@@ -8,6 +8,8 @@ import {
   IMetaAdParams,
   IMetaAdImageParams,
   IMetaObjectStatus,
+  IMetaAdAccount,
+  IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
 } from './meta.adapter.interface.js';
@@ -29,6 +31,7 @@ export class MockMetaAdapter implements IMetaAdapter {
   public resetCallCounts(): void {
     this.sent = [];
     this.statuses.clear();
+    this.insights.clear();
     this.calls = {
       campaign: 0,
       adSet: 0,
@@ -107,6 +110,28 @@ export class MockMetaAdapter implements IMetaAdapter {
   /** Test hook: what was sent for each step, and the state each simulated object is in */
   sent: Array<{ step: string; params: Record<string, unknown> }> = [];
   statuses = new Map<string, string>();
+  insights = new Map<string, IMetaInsights>();
+
+  async getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string> {
+    return `${redirectUri}?code=mock-code&state=${encodeURIComponent(state)}`;
+  }
+
+  async exchangeAdsCode(code: string): Promise<{ accessToken: string; expiresAt?: Date }> {
+    if (!code) throw new Error('OAuth authorization code is required');
+    return { accessToken: `MOCK_ADS_TOKEN_${++this.idCounter}` };
+  }
+
+  async listAdAccounts(): Promise<IMetaAdAccount[]> {
+    return [{ id: 'act_mock_9001', name: 'Simulated ad account', currency: 'INR' }];
+  }
+
+  async uploadAdVideo(): Promise<{ videoId: string }> {
+    return { videoId: `mock_video_${++this.idCounter}` };
+  }
+
+  async getInsights(_accessToken: string, objectId: string): Promise<IMetaInsights> {
+    return this.insights.get(objectId) || { spend: 0, impressions: 0, clicks: 0, leads: 0 };
+  }
 
   private record(step: 'CAMPAIGN' | 'AD_SET' | 'CREATIVE' | 'AD', params: object): void {
     if (this.simulateFailureOnStep === step) {
@@ -135,8 +160,9 @@ export class MockMetaAdapter implements IMetaAdapter {
     return { adSetId: this.newObject('mock_adset') };
   }
 
-  async uploadAdImage(_params: IMetaAdImageParams): Promise<{ imageHash: string }> {
-    return { imageHash: `mock_hash_${++this.idCounter}` };
+  async uploadAdImage(_params: IMetaAdImageParams): Promise<{ imageHash: string; url: string }> {
+    const imageHash = `mock_hash_${++this.idCounter}`;
+    return { imageHash, url: `https://example.test/${imageHash}.jpg` };
   }
 
   async createAdCreative(params: IMetaAdCreativeParams): Promise<{ creativeId: string }> {

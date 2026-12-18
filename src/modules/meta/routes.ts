@@ -5,6 +5,7 @@ import { resolveTenant } from '../../middleware/resolveTenant.js';
 import { authorize } from '../../middleware/authorize.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { reelRouter } from './reels/reelRoutes.js';
+import { adsRouter } from './adsRoutes.js';
 
 const router = Router();
 
@@ -40,6 +41,9 @@ router.post(
   authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.disconnect(req, res))
 );
+
+// Meta Ads has its own login, separate from the Page connection above
+router.use('/ads', adsRouter);
 
 router.use(reelRouter);
 

@@ -1,0 +1,37 @@
+import { Router, Request, Response } from 'express';
+import { authorize } from '../../middleware/authorize.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { sendSuccess } from '../../utils/response.js';
+import { adAccountService } from '../publishing/adAccountService.js';
+
+// mounted under /meta/ads, after the login and organization checks of the meta router
+export const adsRouter = Router();
+const org = (req: Request) => req.organizationId!;
+
+adsRouter.get(
+  '/status',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.status(org(req))))
+);
+adsRouter.get(
+  '/connect-url',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.connectUrl(org(req))))
+);
+adsRouter.post(
+  '/callback',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendSuccess(res, await adAccountService.callback(org(req), req.user!.userId, req.body?.code, req.body?.state))
+  )
+);
+adsRouter.post(
+  '/select-account',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.selectAccount(org(req), req.body?.accountId)))
+);
+adsRouter.post(
+  '/disconnect',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.disconnect(org(req))))
+);

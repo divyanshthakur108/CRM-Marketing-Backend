@@ -9,6 +9,8 @@ import {
   IMetaAdParams,
   IMetaAdImageParams,
   IMetaObjectStatus,
+  IMetaAdAccount,
+  IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
 } from './meta.adapter.interface.js';
@@ -88,7 +90,7 @@ export class RealMetaAdapter implements IMetaAdapter {
       return `${base}&config_id=${encodeURIComponent(configId)}&response_type=code${systemUser ? '&override_default_response_type=true' : ''}`;
     }
     const scope = encodeURIComponent(
-      'pages_show_list,pages_manage_posts,pages_read_engagement,ads_management,ads_read,leads_retrieval'
+      'pages_show_list,pages_manage_posts,pages_read_engagement,ads_management,leads_retrieval'
     );
     return `${base}&scope=${scope}`;
   }
@@ -304,33 +306,100 @@ export class RealMetaAdapter implements IMetaAdapter {
     return { adSetId: this.requireId(data, 'ad set') };
   }
 
-  async uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string }> {
+  /** The ads login has its own Facebook Login for Business configuration; the Page login is not touched */
+  async getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string> {
+    const appId = process.env.META_APP_ID;
+    const configId = (process.env.META_ADS_LOGIN_CONFIG_ID || '').trim();
+    if (!appId || !configId) throw new Error('META_APP_ID and META_ADS_LOGIN_CONFIG_ID must be set for the ads login');
+    const systemUser = /^(1|true|on)$/i.test(process.env.META_ADS_LOGIN_CONFIG_SYSTEM_USER || '');
+    const query = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, state, config_id: configId, response_type: 'code' });
+    if (systemUser) query.set('override_default_response_type', 'true');
+    return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?${query.toString()}`;
+  }
+
+  async exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date }> {
+    const appId = process.env.META_APP_ID;
+    const appSecret = process.env.META_APP_SECRET;
+    if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be configured');
+    const res = await fetch(`${this.baseUrl}/oauth/access_token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }).toString(),
+    });
+    const data = (await res.json()) as { access_token?: string; expires_in?: number; error?: MetaApiError };
+    if (!res.ok || data.error || !data.access_token) throw new Error(data.error?.message || 'Meta ads login failed');
+    return { accessToken: data.access_token, expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined };
+  }
+
+  /** Asks for each allowed account by its id; one the login was not granted is left out */
+  async listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]> {
+    const found: IMetaAdAccount[] = [];
+    for (const id of allowed) {
+      try {
+        const data = await this.adsGet<{ name?: string; currency?: string }>(id, accessToken, { fields: 'name,currency' });
+        found.push({ id, name: data.name || id, currency: data.currency || 'INR' });
+      } catch {
+        // not granted to this login
+      }
+    }
+    return found;
+  }
+
+  async uploadAdVideo(params: IMetaAdImageParams): Promise<{ videoId: string }> {
+    if (!params.bytes?.length) throw new Error('There is no video file to upload');
+    const form = new FormData();
+    const fields = { access_token: params.accessToken, ...this.proof(params.accessToken), name: params.filename };
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    form.set('source', new Blob([new Uint8Array(params.bytes)]), params.filename);
+    const res = await fetch(`${this.baseUrl}/${params.adAccountId}/advideos`, { method: 'POST', body: form });
+    const data = (await res.json()) as { id?: string; video_id?: string; error?: MetaApiError };
+    if (!res.ok || data.error) throw new Error(data.error?.message || 'Meta rejected the video');
+    const videoId = data.video_id || data.id;
+    if (!videoId) throw new Error('Meta did not return a video id');
+    return { videoId };
+  }
+
+  async getInsights(accessToken: string, objectId: string): Promise<IMetaInsights> {
+    const data = await this.adsGet<{
+      data?: Array<{ spend?: string; impressions?: string; clicks?: string; actions?: Array<{ action_type: string; value: string }> }>;
+    }>(`${objectId}/insights`, accessToken, { fields: 'spend,impressions,clicks,actions', date_preset: 'maximum' });
+    const row = data.data?.[0];
+    return {
+      spend: Number(row?.spend || 0),
+      impressions: Number(row?.impressions || 0),
+      clicks: Number(row?.clicks || 0),
+      // "lead" is Meta's combined lead action; compare with Ads Manager on the first real campaign
+      leads: Number(row?.actions?.find((x) => x.action_type === 'lead')?.value || 0),
+    };
+  }
+
+  async uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string; url: string }> {
     if (!params.bytes?.length) throw new Error('There is no image file to upload');
-    const data = await this.adsPost<{ images?: Record<string, { hash?: string }> }>(`${params.adAccountId}/adimages`, params.accessToken, {
+    const data = await this.adsPost<{ images?: Record<string, { hash?: string; url?: string }> }>(`${params.adAccountId}/adimages`, params.accessToken, {
       bytes: params.bytes.toString('base64'),
       name: params.filename,
     });
-    const hash = Object.values(data.images || {})[0]?.hash;
-    if (!hash) throw new Error('Meta did not return an image hash');
-    return { imageHash: hash };
+    const image = Object.values(data.images || {})[0];
+    if (!image?.hash) throw new Error('Meta did not return an image hash');
+    return { imageHash: image.hash, url: image.url || '' };
   }
 
   async createAdCreative(params: IMetaAdCreativeParams): Promise<{ creativeId: string }> {
+    const callToAction = {
+      type: params.callToAction,
+      value: { link: params.link, ...(params.leadFormId ? { lead_gen_form_id: params.leadFormId } : {}) },
+    };
+    const title = params.headline || params.name;
+    const story = params.videoId
+      ? {
+          video_data: { video_id: params.videoId, image_url: params.imageUrl, message: params.message, title, call_to_action: callToAction },
+        }
+      : {
+          link_data: { message: params.message, link: params.link, name: title, image_hash: params.imageHash, call_to_action: callToAction },
+        };
     const data = await this.adsPost<{ id?: string }>(`${params.adAccountId}/adcreatives`, params.accessToken, {
       name: params.name,
-      object_story_spec: {
-        page_id: params.pageId,
-        link_data: {
-          message: params.message,
-          link: params.link,
-          name: params.headline || params.name,
-          image_hash: params.imageHash,
-          call_to_action: {
-            type: params.callToAction,
-            ...(params.leadFormId ? { value: { lead_gen_form_id: params.leadFormId } } : {}),
-          },
-        },
-      },
+      object_story_spec: { page_id: params.pageId, ...story },
     });
     return { creativeId: this.requireId(data, 'ad creative') };
   }

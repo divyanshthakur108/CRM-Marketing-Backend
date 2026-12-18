@@ -45,7 +45,7 @@ export const campaignController = {
   },
 
   async approve(req: Request, res: Response) {
-    const campaign = await adCampaignService.approve(orgOf(req), req.params.id, req.body?.revision, actorOf(req));
+    const campaign = await adCampaignService.approve(orgOf(req), req.params.id, req.body?.revision, actorOf(req), req.body?.autoActivate === true);
     return sendSuccess(res, campaign, 200, { message: 'Approved and created on Meta, paused' });
   },
 

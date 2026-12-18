@@ -14,10 +14,10 @@ import { AuditLog } from '../../models/AuditLog.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../utils/AppError.js';
-import { decryptTokenWithFallback } from '../../utils/crypto.js';
 import { getMetaAdapter } from '../meta/adapters/index.js';
 import { GOALS, Goal, parseAdSettings, AdSettings, today, daysBetween, maxDailyBudget } from './adRules.js';
-import { loadAdImage } from './adMedia.js';
+import { loadAdImage, loadAdVideo, isVideo } from './adMedia.js';
+import { adAccountService } from './adAccountService.js';
 
 export interface Actor {
   userId: string;
@@ -124,19 +124,45 @@ async function assertWithinBudget(campaign: ICampaign) {
   }
 }
 
+/** The ads login gives token and account; the Page the ad is shown from is read from the Page connection */
 async function adsAccess(organizationId: unknown) {
-  const conn = await MetaConnection.findOne({ organizationId }).select('+adAccount.accessToken');
-  if (!live()) {
-    return { accessToken: 'SIMULATED', adAccountId: conn?.adAccount.accountId || 'act_mock_9001', pageId: conn?.facebookPage.pageId || 'mock_page_101' };
+  const access = await adAccountService.access(String(organizationId));
+  const page = await MetaConnection.findOne({ organizationId });
+  const pageId = page?.facebookPage.connected ? page.facebookPage.pageId : '';
+  if (live() && !pageId) throw new AppError(422, 'FACEBOOK_PAGE_NOT_CONNECTED', 'Connect your Facebook Page first; ads are shown from it');
+  return { ...access, pageId: pageId || 'mock_page_101' };
+}
+
+/** A campaign lives in the ad account it was created in */
+function assertSameAccount(campaign: ICampaign, adAccountId: string) {
+  if (campaign.adAccountId && campaign.adAccountId !== adAccountId) {
+    throw new AppError(409, 'AD_ACCOUNT_CHANGED', 'This campaign belongs to a different ad account than the one now connected');
   }
-  if (!conn?.adAccount.connected || !conn.adAccount.accessToken || !conn.facebookPage.pageId) {
-    throw new AppError(422, 'AD_ACCOUNT_NOT_CONNECTED', 'Connect Facebook again so RealCRM can use your ad account');
+}
+
+async function uploadMedia(campaign: ICampaign, creative: ICreative, auth: { accessToken: string; adAccountId: string }) {
+  const adapter = getMetaAdapter();
+  const url = creative.renderedAssetUrl || '';
+  const orgId = String(campaign.organizationId);
+  const simulated = { filename: 'simulated', bytes: undefined };
+  if (isVideo(url)) {
+    const files = live() ? await loadAdVideo(url, orgId) : { video: simulated, thumbnail: simulated };
+    if (!campaign.metaVideoId) {
+      campaign.metaVideoId = (await adapter.uploadAdVideo({ ...auth, ...files.video })).videoId;
+      await campaign.save();
+    }
+    if (!campaign.metaThumbUrl) {
+      campaign.metaThumbUrl = (await adapter.uploadAdImage({ ...auth, ...files.thumbnail })).url;
+      await campaign.save();
+    }
+    return { videoId: campaign.metaVideoId, imageUrl: campaign.metaThumbUrl };
   }
-  return {
-    accessToken: decryptTokenWithFallback(conn.adAccount.accessToken),
-    adAccountId: conn.adAccount.accountId,
-    pageId: conn.facebookPage.pageId,
-  };
+  if (!campaign.metaImageHash) {
+    const image = live() ? await loadAdImage(url, orgId) : simulated;
+    campaign.metaImageHash = (await adapter.uploadAdImage({ ...auth, ...image })).imageHash;
+    await campaign.save();
+  }
+  return { imageHash: campaign.metaImageHash };
 }
 
 /** Creates the campaign, ad set, creative and ad, all PAUSED. Finished steps are never repeated. */
@@ -145,6 +171,7 @@ async function push(campaign: ICampaign): Promise<ICampaign> {
   const orgId = String(campaign.organizationId);
   const creative = await approvedCreative(orgId, campaign.creativeId);
   const access = await adsAccess(campaign.organizationId);
+  assertSameAccount(campaign, access.adAccountId);
   const goal = GOALS[campaign.objective as Goal];
   if (!goal) throw new AppError(422, 'INVALID_AD_SETTINGS', 'This campaign goal is not supported');
 
@@ -164,6 +191,7 @@ async function push(campaign: ICampaign): Promise<ICampaign> {
       await fresh.save();
     };
     const countries = fresh.locations?.countries || ['IN'];
+    fresh.adAccountId = access.adAccountId;
     if (!fresh.completedSteps.includes('CAMPAIGN')) {
       const res = await adapter.createCampaign({
         ...auth,
@@ -200,18 +228,14 @@ async function push(campaign: ICampaign): Promise<ICampaign> {
     }
     step = 'CREATIVE';
     if (!fresh.completedSteps.includes('CREATIVE')) {
-      if (!fresh.metaImageHash) {
-        const image = live() ? await loadAdImage(creative.renderedAssetUrl || '', orgId) : { filename: 'simulated.jpg', bytes: undefined };
-        fresh.metaImageHash = (await adapter.uploadAdImage({ ...auth, ...image })).imageHash;
-        await fresh.save();
-      }
+      const media = await uploadMedia(fresh, creative, auth);
       const res = await adapter.createAdCreative({
         ...auth,
         name: `${fresh.name} - Creative v${creative.version}`,
         pageId: access.pageId,
         message: creative.caption || creative.headline || fresh.name,
         headline: creative.headline,
-        imageHash: fresh.metaImageHash,
+        ...media,
         link: fresh.objective === 'LEAD_GEN' ? 'https://fb.me/' : fresh.destinationUrl!,
         callToAction: goal.callToAction,
         leadFormId: fresh.leadFormId,
@@ -295,7 +319,7 @@ export const adCampaignService = {
     return campaign;
   },
 
-  async approve(organizationId: string, id: string, revision: unknown, actor: Actor): Promise<ICampaign> {
+  async approve(organizationId: string, id: string, revision: unknown, actor: Actor, autoActivate = false): Promise<ICampaign> {
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'PENDING') throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
     if (Number(revision) !== campaign.revision) {
@@ -308,7 +332,7 @@ export const adCampaignService = {
     // atomic: two presses, or an edit in between, cannot both win
     const approved = await Campaign.findOneAndUpdate(
       { _id: campaign._id, approvalStatus: 'PENDING', revision: campaign.revision },
-      { $set: { approvalStatus: 'APPROVED', approvedBy: actor.userId, approvedAt: new Date() } },
+      { $set: { approvalStatus: 'APPROVED', approvedBy: actor.userId, approvedAt: new Date(), autoActivate } },
       { new: true }
     );
     if (!approved) throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
@@ -349,7 +373,8 @@ export const adCampaignService = {
     assertLiveAllowed('META_ADS_ACTIVATION_ENABLED');
     await approvedCreative(organizationId, campaign.creativeId);
     await assertWithinBudget(campaign);
-    const { accessToken } = await adsAccess(campaign.organizationId);
+    const { accessToken, adAccountId } = await adsAccess(campaign.organizationId);
+    assertSameAccount(campaign, adAccountId);
     const adapter = getMetaAdapter();
     try {
       // the campaign goes last: until then nothing can deliver
@@ -363,6 +388,7 @@ export const adCampaignService = {
       logger.error({ campaignId: id, message: messageOf(err) }, 'Activation failed');
       throw new AppError(502, 'META_STATUS_FAILED', 'Meta did not confirm the activation. Press Sync and check Ads Manager.');
     }
+    campaign.set({ activatedAt: new Date(), autoActivate: false, lastErrorMessage: undefined });
     await campaign.save();
     await audit(campaign, 'AD_ACTIVATED', actor);
     return campaign;
@@ -384,24 +410,37 @@ export const adCampaignService = {
         throw new AppError(502, 'META_STATUS_FAILED', 'Meta did not confirm the pause, so the ad may still be spending. Pause it in Meta Ads Manager now.');
       }
     }
-    campaign.status = 'PAUSED';
+    // a paused campaign never starts again by itself
+    campaign.set({ status: 'PAUSED', autoActivate: false });
     await campaign.save();
     await audit(campaign, 'AD_PAUSED', actor);
     return campaign;
   },
 
-  /** Reads the status from Meta, for changes made in Ads Manager */
+  /** Reads status and results from Meta, including changes made in Ads Manager */
   async sync(organizationId: string, id: string): Promise<ICampaign> {
     const campaign = await findOwn(organizationId, id);
     if (!campaign.metaCampaignId) return campaign;
     const { accessToken } = await adsAccess(campaign.organizationId);
-    const real = await getMetaAdapter()
-      .getObjectStatus(accessToken, campaign.metaCampaignId)
-      .catch((err) => {
-        logger.warn({ campaignId: id, message: messageOf(err) }, 'Status check failed');
-        throw new AppError(502, 'META_STATUS_FAILED', 'Meta could not be asked for the status. Try again.');
-      });
+    const adapter = getMetaAdapter();
+    const failed = (err: unknown): never => {
+      logger.warn({ campaignId: id, message: messageOf(err) }, 'Status check failed');
+      throw new AppError(502, 'META_STATUS_FAILED', 'Meta could not be asked for the status. Try again.');
+    };
+    const real = await adapter.getObjectStatus(accessToken, campaign.metaCampaignId).catch(failed);
     campaign.set({ status: real.status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED', metaEffectiveStatus: real.effectiveStatus, metaCheckedAt: new Date() });
+    await campaign.save();
+    // results come second: if they fail, the status above is already saved
+    const results = await adapter.getInsights(accessToken, campaign.metaCampaignId).catch(failed);
+    campaign.set({
+      totalSpend: results.spend,
+      'metrics.spend': results.spend,
+      'metrics.impressions': results.impressions,
+      'metrics.clicks': results.clicks,
+      'metrics.leads': results.leads,
+      'metrics.cpl': results.leads ? Math.round((results.spend / results.leads) * 100) / 100 : 0,
+      'metrics.ctr': results.impressions ? `${((results.clicks / results.impressions) * 100).toFixed(2)}%` : '0%',
+    });
     await campaign.save();
     return campaign;
   },

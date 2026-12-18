@@ -76,4 +76,32 @@ describe('real Meta ads requests', () => {
     await expect(loadAdImage(`https://elsewhere.test/${mine}/ad.png`, mine)).rejects.toThrow(/saved in RealCRM/);
     await expect(loadAdImage(`/storage/creatives/${mine}/x/reel.mp4`, mine)).rejects.toThrow(/PNG or JPG/);
   });
+
+  it('starts the ads login with its own configuration and no scope list', async () => {
+    Object.assign(process.env, { META_APP_ID: '111', META_LOGIN_CONFIG_ID: 'REEL_CONFIG', META_ADS_LOGIN_CONFIG_ID: 'ADS_CONFIG' });
+    const url = new URL(await realMetaAdapter.getAdsAuthorizationUrl('s1', 'http://localhost:5173/connections/ads-callback'));
+    expect(url.searchParams.get('config_id')).toBe('ADS_CONFIG');
+    expect(url.searchParams.get('scope')).toBeNull();
+    for (const key of ['META_APP_ID', 'META_LOGIN_CONFIG_ID', 'META_ADS_LOGIN_CONFIG_ID']) delete process.env[key];
+  });
+
+  it('asks only for allowed ad accounts', async () => {
+    const fetchMock = stub({ name: 'Mine', currency: 'INR' });
+    expect(await realMetaAdapter.listAdAccounts('TEST_TOKEN', ['act_1'])).toEqual([{ id: 'act_1', name: 'Mine', currency: 'INR' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/act_1?');
+  });
+
+  it('turns the results Meta returns into numbers', async () => {
+    stub({ data: [{ spend: '12.50', impressions: '900', clicks: '40', actions: [{ action_type: 'lead', value: '3' }] }] });
+    expect(await realMetaAdapter.getInsights('TEST_TOKEN', 'c1')).toEqual({ spend: 12.5, impressions: 900, clicks: 40, leads: 3 });
+  });
+
+  it('builds a video ad with its thumbnail', async () => {
+    const fetchMock = stub({ id: 'cr1' });
+    await realMetaAdapter.createAdCreative({ ...auth, name: 'n', pageId: 'p1', message: 'm', link: 'https://example.test', callToAction: 'LEARN_MORE', videoId: 'v1', imageUrl: 'https://example.test/t.jpg' });
+    const story = JSON.parse(sent(fetchMock).get('object_story_spec')!);
+    expect(story.video_data).toMatchObject({ video_id: 'v1', image_url: 'https://example.test/t.jpg' });
+    expect(story.link_data).toBeUndefined();
+  });
 });
