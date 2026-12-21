@@ -4,6 +4,7 @@ import { jobQueue } from './queue/jobQueue.js';
 import { creativeService } from './modules/ai/creativeService.js';
 import { logger } from './config/logger.js';
 import { IJob } from './models/Job.js';
+import { isOrganicGateRefusal } from './modules/meta/organicGate.js';
 
 let isRunning = true;
 
@@ -116,6 +117,11 @@ export async function processNextJob(queueName: string = 'media-rendering'): Pro
     }
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Unknown execution error in worker';
+    // The safety gate said no on purpose. The same job would be refused again, so it ends here instead of retrying.
+    if (isOrganicGateRefusal(err)) {
+      logger.warn({ jobId: job._id, code: err.code }, 'Worker: organic post refused by the safety gate; job not retried');
+      return (await jobQueue.failJobPermanently(job._id, `${err.code}: ${errorMsg}`, err.code)) || job;
+    }
     logger.error({ jobId: job._id, err }, 'Worker failed executing job');
     await jobQueue.failJob(job._id, errorMsg);
     return job;

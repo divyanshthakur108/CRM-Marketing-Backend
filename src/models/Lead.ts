@@ -31,6 +31,14 @@ export interface ILead extends Document {
   consentGiven: boolean;
   consentTimestamp?: Date;
   consentSource?: string;
+  /** Separate from consentGiven: permission to be contacted on WhatsApp must be given on its own (never implied) */
+  whatsappOptIn?: boolean;
+  whatsappOptInAt?: Date;
+  /** Where Facebook said the lead came from (kept so reports can tie a lead back to its ad) */
+  metaPageId?: string;
+  metaFormId?: string;
+  metaAdId?: string;
+  metaCampaignId?: string;
   tags?: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -151,6 +159,17 @@ const leadSchema = new Schema<ILead>(
       type: String,
       default: 'DIRECT_FORM',
     },
+    whatsappOptIn: {
+      type: Boolean,
+      default: false,
+    },
+    whatsappOptInAt: {
+      type: Date,
+    },
+    metaPageId: { type: String },
+    metaFormId: { type: String },
+    metaAdId: { type: String },
+    metaCampaignId: { type: String },
     tags: {
       type: [String],
       default: [],

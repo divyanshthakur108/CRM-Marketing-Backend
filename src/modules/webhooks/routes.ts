@@ -4,6 +4,8 @@ import { metaWebhookService } from './metaWebhookService.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { logger } from '../../config/logger.js';
+import { isLeadAdsEnabled } from '../meta/leadAdsConfig.js';
 
 export const webhooksRouter = Router();
 
@@ -53,6 +55,14 @@ webhooksRouter.post(
     const isValid = metaWebhookService.verifySignature(signedBytes(req), signature);
     if (!isValid) {
       throw AppError.forbidden('Invalid Meta webhook signature', 'INVALID_SIGNATURE');
+    }
+
+    // Lead Ads is switched off: the delivery is genuine and acknowledged (so Facebook does not keep retrying),
+    // but no lead is read from Facebook and nothing is stored.
+    if (!isLeadAdsEnabled()) {
+      logger.info('Meta lead webhook received but lead ads are disabled (META_LEADADS_ENABLED is off); nothing fetched or stored');
+      sendSuccess(res, { success: false, disabled: true }, 200, { message: 'Lead ads are disabled; the delivery was acknowledged and not stored' });
+      return;
     }
 
     const result = await metaWebhookService.processLeadWebhook(req.body);

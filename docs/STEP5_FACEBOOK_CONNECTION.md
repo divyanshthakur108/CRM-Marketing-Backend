@@ -54,6 +54,8 @@ META_REEL_PUBLISH_ENABLED=false
 META_REEL_SCHEDULER_ENABLED=false
 ```
 Keep both Reel switches off in Step 5: connecting does not publish anything.
+
+Link/text posts from the Publishing screen are a separate switch, `META_ORGANIC_PUBLISH_ENABLED` (off by default), plus `META_ORGANIC_ALLOWED_PAGE_IDS` (empty by default). With `META_ADAPTER=meta` nothing is posted to a Page unless both are set. Leave them unset in Step 5.
 Check it (no network, no database, no secret printed): `npx tsx src/scripts/checkFacebookConfig.ts` -> every line must start with `OK`.
 `ENCRYPTION_KEY` must be rotated first (section B): with the public default the app refuses to store a real token (`ENCRYPTION_KEY_INSECURE`).
 

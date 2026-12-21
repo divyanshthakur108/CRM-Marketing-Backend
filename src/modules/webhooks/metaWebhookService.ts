@@ -6,6 +6,7 @@ import { LeadActivity } from '../../models/LeadActivity.js';
 import { MetaConnection, IMetaConnection } from '../../models/MetaConnection.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../utils/AppError.js';
+import { appSecretProof, consentCheckboxKeys, graphBaseUrl, whatsappCheckboxKey } from '../meta/leadAdsConfig.js';
 
 export interface MetaLeadgenChangeValue {
   leadgen_id: string;
@@ -36,17 +37,39 @@ export interface DirectLeadWebhookPayload {
   adId?: string;
   budget?: number;
   notes?: string;
+  /** Internal/test format only. Real Facebook deliveries never carry this; their consent is read from the form. */
+  consentGiven?: boolean;
+  whatsappOptIn?: boolean;
 }
 
-export type GraphFetch = (url: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
-
-const GRAPH_LEAD_URL = 'https://graph.facebook.com/v19.0/';
+/** The token goes in `init.headers.Authorization`, never in the address */
+export type GraphFetch = (
+  url: string,
+  init?: { headers?: Record<string, string> }
+) => Promise<{ ok: boolean; status?: number; json: () => Promise<unknown> }>;
 
 export interface GraphLead {
   name: string;
   phone: string;
   email: string;
   projectName: string;
+}
+
+/** What the person actually agreed to on the form. Nothing is assumed: no answer means no consent. */
+export interface LeadConsent {
+  /** May be contacted (from the form's custom-disclaimer checkbox answers) */
+  given: boolean;
+  /** May be contacted on WhatsApp (a separate checkbox, never implied by `given`) */
+  whatsappOptIn: boolean;
+}
+
+export const NO_CONSENT: LeadConsent = { given: false, whatsappOptIn: false };
+
+export interface FetchedLead extends GraphLead {
+  consent: LeadConsent;
+  campaignId?: string;
+  adId?: string;
+  formId?: string;
 }
 
 /** Turns Meta's lead-form answers ([{ name, values }]) into our fields. Missing answers stay empty, never invented. */
@@ -69,20 +92,111 @@ export function parseGraphLead(fieldData: unknown): GraphLead {
   };
 }
 
-/** Reads one lead from Meta with the connected page's token */
+const isTicked = (value: unknown): boolean => value === true || value === 1 || value === '1' || value === 'true';
+
+/**
+ * Reads the form's custom-disclaimer checkbox answers: `custom_disclaimer_responses` is a list of
+ * { checkbox_key, is_checked }. Meta leaves these OUT of `field_data`, and an empty value means not ticked.
+ *
+ * - WhatsApp opt-in: only the checkbox named by META_LEADADS_WHATSAPP_CHECKBOX_KEY, and only when ticked.
+ * - General consent: a ticked checkbox among META_LEADADS_CONSENT_CHECKBOX_KEYS if that is set, otherwise any ticked
+ *   checkbox other than the WhatsApp one.
+ * - No answers at all (no checkbox on the form, or none returned) means NOT consented.
+ */
+export function parseConsent(responses: unknown): LeadConsent {
+  if (!Array.isArray(responses)) return { ...NO_CONSENT };
+  const waKey = whatsappCheckboxKey();
+  const consentKeys = consentCheckboxKeys();
+  let given = false;
+  let whatsappOptIn = false;
+  for (const r of responses as Array<{ checkbox_key?: unknown; is_checked?: unknown }>) {
+    const key = typeof r?.checkbox_key === 'string' ? r.checkbox_key : '';
+    if (!key || !isTicked(r.is_checked)) continue;
+    if (waKey && key === waKey) whatsappOptIn = true;
+    else if (consentKeys.length === 0 || consentKeys.includes(key)) given = true;
+  }
+  return { given, whatsappOptIn };
+}
+
+/** Reads one lead from Meta with the connected page's token (sent in a header, never in the address or logs) */
 export async function fetchGraphLead(
   leadgenId: string,
   pageToken: string,
-  fetchImpl: GraphFetch = (url) => fetch(url) as unknown as ReturnType<GraphFetch>
-): Promise<GraphLead> {
+  fetchImpl: GraphFetch = (url, init) => fetch(url, init) as unknown as ReturnType<GraphFetch>
+): Promise<FetchedLead> {
+  const query = new URLSearchParams({
+    fields: 'field_data,custom_disclaimer_responses,campaign_id,ad_id,form_id,created_time',
+    ...appSecretProof(pageToken),
+  });
+  const url = `${graphBaseUrl()}/${encodeURIComponent(leadgenId)}?${query.toString()}`;
+
+  let res: Awaited<ReturnType<GraphFetch>>;
   try {
-    const res = await fetchImpl(`${GRAPH_LEAD_URL}${encodeURIComponent(leadgenId)}?access_token=${encodeURIComponent(pageToken)}`);
-    if (!res.ok) throw new Error('Meta refused the lead request');
-    const body = (await res.json()) as { field_data?: unknown };
-    return parseGraphLead(body.field_data);
+    res = await fetchImpl(url, { headers: { Authorization: `Bearer ${pageToken}` } });
+  } catch (err) {
+    // Only the kind of failure: the error object could carry request details
+    logger.warn({ leadgenId, reason: err instanceof Error ? err.name : 'unknown' }, 'Could not reach Meta to read a lead');
+    throw new AppError(502, 'LEAD_FETCH_FAILED', 'Could not read the lead from Meta. Meta will retry the delivery.');
+  }
+
+  if (!res.ok) {
+    let metaCode: number | undefined;
+    let metaMessage: string | undefined;
+    try {
+      const body = (await res.json()) as { error?: { code?: number; message?: string } };
+      metaCode = body?.error?.code;
+      metaMessage = typeof body?.error?.message === 'string' ? body.error.message.slice(0, 200) : undefined;
+    } catch {
+      /* the body was not JSON: the status is enough */
+    }
+    logger.warn({ leadgenId, httpStatus: res.status, metaCode, metaMessage }, 'Meta refused the lead request');
+    throw new AppError(
+      502,
+      'LEAD_FETCH_FAILED',
+      `Could not read the lead from Meta${metaCode ? ` (Meta error ${metaCode})` : ''}. Meta will retry the delivery.`
+    );
+  }
+
+  let body: { field_data?: unknown; custom_disclaimer_responses?: unknown; campaign_id?: unknown; ad_id?: unknown; form_id?: unknown };
+  try {
+    body = (await res.json()) as typeof body;
   } catch {
     throw new AppError(502, 'LEAD_FETCH_FAILED', 'Could not read the lead from Meta. Meta will retry the delivery.');
   }
+  const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  return {
+    ...parseGraphLead(body.field_data),
+    consent: parseConsent(body.custom_disclaimer_responses),
+    campaignId: str(body.campaign_id),
+    adId: str(body.ad_id),
+    formId: str(body.form_id),
+  };
+}
+
+export interface LeadWebhookResult {
+  success: boolean;
+  deduplicated: boolean;
+  lead?: ILead;
+  leadId?: string;
+  message: string;
+  /** Set when a delivery carried several leads: one result per lead, in order. The fields above describe the first. */
+  results?: LeadWebhookResult[];
+}
+
+interface ParsedLead {
+  leadgenId: string;
+  pageId: string;
+  name: string;
+  phone: string;
+  email: string;
+  projectName: string;
+  budget?: number;
+  explicitOrgId: string;
+  needsGraphFetch: boolean;
+  formId?: string;
+  adId?: string;
+  campaignId?: string;
+  consent: LeadConsent;
 }
 
 export class MetaWebhookService {
@@ -117,72 +231,99 @@ export class MetaWebhookService {
   }
 
   /**
-   * Ingests Meta leadgen payload and strictly deduplicates repeated deliveries
+   * Ingests a Meta leadgen delivery and strictly deduplicates repeated deliveries.
+   * A Facebook delivery can carry several entries and several changes: every leadgen change is processed.
    */
   async processLeadWebhook(
     payload: Record<string, unknown>,
     deps: { fetchImpl?: GraphFetch } = {}
-  ): Promise<{
-    success: boolean;
-    deduplicated: boolean;
-    lead?: ILead;
-    leadId?: string;
-    message: string;
-  }> {
-    logger.info({ leadgenId: (payload as { leadgen_id?: string }).leadgen_id }, 'Processing Meta leads webhook');
-
-    // Handle standard Meta Graph API webhook format
-    // { object: 'page', entry: [{ id, changes: [{ field: 'leadgen', value: { leadgen_id, page_id } }] }] }
-    let leadgenId = '';
-    let pageId = '';
-    let name = '';
-    let phone = '';
-    let email = '';
-    let projectName = '';
-    let budget: number | undefined;
-    let explicitOrgId = '';
-    let needsGraphFetch = false;
-
+  ): Promise<LeadWebhookResult> {
+    // Direct / normalized format (used by tests and internal tools)
     if (payload.leadgen_id) {
-      // Direct / normalized format (used by tests and internal tools)
       const direct = payload as unknown as DirectLeadWebhookPayload;
-      leadgenId = direct.leadgen_id;
-      name = direct.name;
-      phone = direct.phone;
-      email = direct.email || '';
-      projectName = direct.projectName || '';
-      budget = direct.budget;
-      // Choosing the organization from the body is only allowed outside production. A real Meta delivery
-      // is routed by the Facebook page that received the lead, never by a field the sender picks.
-      explicitOrgId = process.env.NODE_ENV === 'production' ? '' : direct.organizationId || '';
-    } else if (Array.isArray(payload.entry)) {
-      // Meta Graph API format
-      const entry = payload.entry[0] as {
-        id?: string;
-        changes?: Array<{ field: string; value: MetaLeadgenChangeValue }>;
-      };
-      pageId = entry?.id || '';
-      const change = entry?.changes?.[0];
-      if (change?.field === 'leadgen' && change.value) {
-        leadgenId = change.value.leadgen_id;
-        pageId = change.value.page_id || pageId;
-        const data = change.value.lead_data;
-        if (data) {
-          name = data.name || '';
-          phone = data.phone || '';
-          email = data.email || '';
-          projectName = data.projectName || '';
-          budget = data.budget;
-        } else {
-          // Meta only sends the lead's id; the contact details are fetched below with the page's token
-          needsGraphFetch = true;
+      logger.info({ leadgenId: direct.leadgen_id }, 'Processing Meta leads webhook');
+      return this.ingest(
+        {
+          leadgenId: direct.leadgen_id,
+          pageId: '',
+          name: direct.name,
+          phone: direct.phone,
+          email: direct.email || '',
+          projectName: direct.projectName || '',
+          budget: direct.budget,
+          // Choosing the organization from the body is only allowed outside production. A real Meta delivery
+          // is routed by the Facebook page that received the lead, never by a field the sender picks.
+          explicitOrgId: process.env.NODE_ENV === 'production' ? '' : direct.organizationId || '',
+          needsGraphFetch: false,
+          campaignId: direct.campaignId,
+          adId: direct.adId,
+          consent: { given: direct.consentGiven === true, whatsappOptIn: direct.whatsappOptIn === true },
+        },
+        deps
+      );
+    }
+
+    // Meta Graph API format
+    // { object: 'page', entry: [{ id, changes: [{ field: 'leadgen', value: { leadgen_id, page_id } }] }] }
+    const parsed: ParsedLead[] = [];
+    if (Array.isArray(payload.entry)) {
+      for (const entry of payload.entry as Array<{ id?: string; changes?: Array<{ field?: string; value?: MetaLeadgenChangeValue }> } | null>) {
+        if (!entry || typeof entry !== 'object' || !Array.isArray(entry.changes)) continue;
+        for (const change of entry.changes) {
+          const value = change?.value;
+          if (change?.field !== 'leadgen' || !value?.leadgen_id) continue;
+          const data = value.lead_data;
+          parsed.push({
+            leadgenId: value.leadgen_id,
+            pageId: value.page_id || entry.id || '',
+            name: data?.name || '',
+            phone: data?.phone || '',
+            email: data?.email || '',
+            projectName: data?.projectName || '',
+            budget: data?.budget,
+            explicitOrgId: '',
+            // Meta only sends the lead's id; the contact details are fetched with the page's token
+            needsGraphFetch: !data,
+            formId: value.form_id,
+            adId: value.ad_id,
+            campaignId: value.campaign_id,
+            consent: { ...NO_CONSENT },
+          });
         }
       }
     }
 
-    if (!leadgenId) {
+    if (parsed.length === 0) {
       throw AppError.badRequest('Missing leadgen_id in webhook payload', 'INVALID_WEBHOOK_PAYLOAD');
     }
+    logger.info({ leads: parsed.length }, 'Processing Meta leads webhook');
+
+    const results: LeadWebhookResult[] = [];
+    const errors: unknown[] = [];
+    for (const item of parsed) {
+      try {
+        results.push(await this.ingest(item, deps));
+      } catch (err) {
+        errors.push(err);
+        logger.warn({ leadgenId: item.leadgenId, code: err instanceof AppError ? err.code : 'ERROR' }, 'One lead in a Meta delivery could not be stored');
+      }
+    }
+
+    // Nothing stored: fail the delivery, as a single lead always did
+    if (results.length === 0) throw errors[0];
+    // Some stored, some not. A read failure at Meta's side is worth a retry (already-stored leads dedupe); an unusable lead is not.
+    const retryable = errors.find((e) => e instanceof AppError && e.statusCode >= 500);
+    if (retryable) throw retryable;
+
+    return { ...results[0], ...(results.length > 1 || errors.length > 0 ? { results } : {}) };
+  }
+
+  /** Stores one lead (or recognises it as one we already have) */
+  private async ingest(item: ParsedLead, deps: { fetchImpl?: GraphFetch }): Promise<LeadWebhookResult> {
+    const { leadgenId, pageId, explicitOrgId } = item;
+    let { name, phone, email, projectName } = item;
+    const { budget } = item;
+    let { consent, formId, adId, campaignId } = item;
 
     // Resolve the target organization. No fallback: a lead is never put in an organization by guesswork.
     let targetOrgId: Types.ObjectId | null = null;
@@ -203,7 +344,7 @@ export class MetaWebhookService {
       };
     }
 
-    if (needsGraphFetch) {
+    if (item.needsGraphFetch) {
       const token = connection?.facebookPage.accessToken ? decryptTokenWithFallback(connection.facebookPage.accessToken) : '';
       if (!token) {
         throw new AppError(502, 'LEAD_FETCH_FAILED', 'The page has no access token to read the lead from Meta');
@@ -213,6 +354,10 @@ export class MetaWebhookService {
       phone = fetched.phone;
       email = fetched.email;
       projectName = fetched.projectName;
+      consent = fetched.consent;
+      formId = formId || fetched.formId;
+      adId = adId || fetched.adId;
+      campaignId = campaignId || fetched.campaignId;
     }
 
     // Contact details are never invented: a lead needs at least a phone or an email from the sender
@@ -251,10 +396,24 @@ export class MetaWebhookService {
 
     if (existingByDedupe) {
       // Update the existing lead with metaLeadId if missing
+      let changed = false;
       if (!existingByDedupe.metaLeadId) {
         existingByDedupe.metaLeadId = leadgenId;
-        await existingByDedupe.save();
+        changed = true;
       }
+      // A new form submission is real evidence: it can add consent, but never takes consent away
+      if (consent.given && !existingByDedupe.consentGiven) {
+        existingByDedupe.consentGiven = true;
+        existingByDedupe.consentTimestamp = new Date();
+        existingByDedupe.consentSource = 'META_LEADGEN_FORM';
+        changed = true;
+      }
+      if (consent.whatsappOptIn && !existingByDedupe.whatsappOptIn) {
+        existingByDedupe.whatsappOptIn = true;
+        existingByDedupe.whatsappOptInAt = new Date();
+        changed = true;
+      }
+      if (changed) await existingByDedupe.save();
 
       await LeadActivity.create({
         organizationId: targetOrgId,
@@ -279,7 +438,7 @@ export class MetaWebhookService {
       };
     }
 
-    // Create New Lead
+    // Create New Lead. Consent is only what the form recorded; without an answer the lead is NOT consented.
     const newLead = await Lead.create({
       organizationId: targetOrgId,
       dedupeKey,
@@ -292,9 +451,16 @@ export class MetaWebhookService {
       stage: 'New',
       source: 'META_AD',
       metaLeadId: leadgenId,
-      consentGiven: true,
-      consentTimestamp: new Date(),
+      metaPageId: pageId || undefined,
+      metaFormId: formId,
+      metaAdId: adId,
+      metaCampaignId: campaignId,
+      consentGiven: consent.given,
+      // null (not undefined) so the model's "now" default is not applied to a lead that gave no consent
+      consentTimestamp: consent.given ? new Date() : (null as unknown as Date),
       consentSource: 'META_LEADGEN_FORM',
+      whatsappOptIn: consent.whatsappOptIn,
+      whatsappOptInAt: consent.whatsappOptIn ? new Date() : undefined,
       tags: ['Meta LeadGen', 'Digital Inbound'],
     });
 
@@ -308,11 +474,13 @@ export class MetaWebhookService {
         leadgenId,
         pageId,
         consentSource: 'META_LEADGEN_FORM',
+        consentGiven: consent.given,
+        whatsappOptIn: consent.whatsappOptIn,
       },
     });
 
     logger.info(
-      { organizationId: targetOrgId, leadId: newLead._id, leadgenId },
+      { organizationId: targetOrgId, leadId: newLead._id, leadgenId, consentGiven: consent.given },
       'Successfully created new lead from Meta webhook'
     );
 

@@ -25,6 +25,7 @@ import { publishingRouter } from './modules/publishing/routes.js';
 import { campaignsRouter } from './modules/publishing/campaignRoutes.js';
 import { leadsRouter } from './modules/leads/routes.js';
 import { webhooksRouter } from './modules/webhooks/routes.js';
+import { metaCallbacksRouter } from './modules/meta/callbackRoutes.js';
 import { analyticsRouter } from './modules/analytics/routes.js';
 import { whatsAppRouter } from './modules/whatsapp/routes.js';
 import { appointmentRouter } from './modules/appointments/routes.js';
@@ -132,6 +133,8 @@ export const createApp = (): Express => {
   app.use('/api/v1/plan-items', planItemsRouter);
   app.use('/api/v1/approvals', approvalsRouter);
   app.use('/api/v1/meta', metaRouter);
+  // Called by Facebook itself (signed requests), so it sits outside the login-protected meta router
+  app.use('/api/v1/meta-callbacks', metaCallbacksRouter);
   app.use('/api/v1/publishing', publishingRouter);
   app.use('/api/v1/campaigns', campaignsRouter);
   app.use('/api/v1/leads', leadsRouter);

@@ -15,6 +15,7 @@ import {
   IMetaTokenInfo,
 } from './meta.adapter.interface.js';
 import { logger } from '../../../config/logger.js';
+import { assertOrganicPublishAllowed } from '../organicGate.js';
 
 interface MetaApiError {
   message?: string;
@@ -166,6 +167,9 @@ export class RealMetaAdapter implements IMetaAdapter {
         logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Long-lived token exchange failed; using the original token');
       }
 
+      // Remember only WHO connected (the app-scoped user ID), so a deletion request from Facebook can find this connection
+      const facebookUserId = await this.fetchUserId(userAccessToken);
+
       // Fetch accounts (Pages)
       const accountsRes = await fetch(`${this.baseUrl}/me/accounts`, {
         headers: { Authorization: `Bearer ${userAccessToken}` },
@@ -195,6 +199,7 @@ export class RealMetaAdapter implements IMetaAdapter {
         pages,
         adAccounts,
         instagramAccounts: [],
+        facebookUserId,
       };
     } catch (err: unknown) {
       logger.error({ err }, 'RealMetaAdapter OAuth exchange error');
@@ -202,7 +207,26 @@ export class RealMetaAdapter implements IMetaAdapter {
     }
   }
 
+  /**
+   * The app-scoped ID of the person behind a user token (GET /me?fields=id). ID only: no name or email is requested.
+   * The token goes in a header. A failure is not fatal (the connection still works) but the person could not be
+   * matched to a later deletion request, so it is logged without any token.
+   */
+  private async fetchUserId(userToken: string): Promise<string | undefined> {
+    try {
+      const res = await fetch(`${this.baseUrl}/me?fields=id`, { headers: { Authorization: `Bearer ${userToken}` } });
+      const body = (await res.json()) as { id?: unknown; error?: MetaApiError };
+      if (res.ok && !body.error && typeof body.id === 'string' && body.id) return body.id;
+      logger.warn({ httpStatus: res.status, metaCode: body.error?.code }, 'Could not read the Facebook user ID of the person who connected');
+    } catch (err) {
+      logger.warn({ reason: err instanceof Error ? err.name : 'unknown' }, 'Could not read the Facebook user ID of the person who connected');
+    }
+    return undefined;
+  }
+
   async publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult> {
+    // Last line of defence: even a caller that skips the service cannot post to a Page that is not allowed
+    assertOrganicPublishAllowed(params.pageId);
     const url = `${this.baseUrl}/${params.pageId}/feed`;
     const body: Record<string, string> = {
       message: params.message,
@@ -326,7 +350,7 @@ export class RealMetaAdapter implements IMetaAdapter {
     return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?${query.toString()}`;
   }
 
-  async exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date }> {
+  async exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string }> {
     const appId = process.env.META_APP_ID;
     const appSecret = process.env.META_APP_SECRET;
     if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be configured');
@@ -337,7 +361,11 @@ export class RealMetaAdapter implements IMetaAdapter {
     });
     const data = (await res.json()) as { access_token?: string; expires_in?: number; error?: MetaApiError };
     if (!res.ok || data.error || !data.access_token) throw new Error(data.error?.message || 'Meta ads login failed');
-    return { accessToken: data.access_token, expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined };
+    return {
+      accessToken: data.access_token,
+      expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined,
+      facebookUserId: await this.fetchUserId(data.access_token),
+    };
   }
 
   /** Asks for each allowed account by its id; one the login was not granted is left out */

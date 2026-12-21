@@ -17,6 +17,8 @@ interface ChosenAccounts {
   page: { id: string; name: string; accessToken: string };
   adAccount?: { id: string; name: string; currency: string };
   instagram?: { id: string; handle: string };
+  /** App-scoped Facebook user ID of the person who connected (ID only) */
+  facebookUserId?: string;
 }
 
 export class MetaConnectionService {
@@ -67,11 +69,12 @@ export class MetaConnectionService {
         pages: pages.map((p) => ({ id: p.id, name: p.name, accessToken: encryptToken(p.accessToken) })),
         adAccount,
         instagram,
+        facebookUserId: result.facebookUserId,
       });
       return { kind: 'select_page', selectionId: String(pending._id), pages: pages.map((p) => ({ id: p.id, name: p.name })) };
     }
 
-    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram });
+    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram, facebookUserId: result.facebookUserId });
     return { kind: 'connected' };
   }
 
@@ -88,6 +91,7 @@ export class MetaConnectionService {
       page: { id: chosen.id, name: chosen.name, accessToken: decryptTokenWithFallback(chosen.accessToken) },
       adAccount: pending.adAccount,
       instagram: pending.instagram,
+      facebookUserId: pending.facebookUserId,
     });
     await PendingMetaSelection.deleteOne({ _id: pending._id });
   }
@@ -123,9 +127,14 @@ export class MetaConnectionService {
       systemUserActive: true,
       reconnectRequired: false,
     };
-    const update: Record<string, unknown> = { $set: set };
+    // A new connection ends any earlier "removed the app" state
+    const unset: Record<string, ''> = { deauthorizedAt: '', dataDeletedAt: '' };
+    // Only this person's ID is kept. If Facebook did not give one, drop the old one rather than leave another person's ID behind.
+    if (chosen.facebookUserId) set.facebookUserId = chosen.facebookUserId;
+    else unset.facebookUserId = '';
+    const update: Record<string, unknown> = { $set: set, $unset: unset };
     if (expiresAt) set.tokenExpiresAt = expiresAt;
-    else update.$unset = { tokenExpiresAt: '' };
+    else unset.tokenExpiresAt = '';
 
     const connection = await MetaConnection.findOneAndUpdate({ organizationId }, update, { upsert: true, new: true });
     logger.info({ organizationId }, 'Meta accounts connected successfully and token encrypted');

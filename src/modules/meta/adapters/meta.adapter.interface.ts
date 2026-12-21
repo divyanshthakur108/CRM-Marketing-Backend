@@ -95,6 +95,8 @@ export interface IMetaExchangeResult {
   pages: Array<{ id: string; name: string; accessToken: string }>;
   adAccounts: Array<{ id: string; name: string; currency: string }>;
   instagramAccounts: Array<{ id: string; handle: string }>;
+  /** App-scoped Facebook user ID of the person who logged in (ID only). Undefined if Facebook did not return it. */
+  facebookUserId?: string;
 }
 
 /** What Facebook says about one token (never contains the token itself) */
@@ -114,7 +116,7 @@ export interface IMetaAdapter {
   createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }>;
   createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }>;
   getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string>;
-  exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date }>;
+  exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string }>;
   /** `allowed` lists the only ad accounts this server may use */
   listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]>;
   uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string; url: string }>;

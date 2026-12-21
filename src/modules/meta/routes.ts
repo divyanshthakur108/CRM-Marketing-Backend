@@ -6,6 +6,10 @@ import { authorize } from '../../middleware/authorize.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { reelRouter } from './reels/reelRoutes.js';
 import { adsRouter } from './adsRoutes.js';
+import { leadAdsSubscriptionService } from './leadAdsSubscription.js';
+import { AuditLog } from '../../models/AuditLog.js';
+import { sendSuccess } from '../../utils/response.js';
+import { AppError } from '../../utils/AppError.js';
 
 const router = Router();
 
@@ -40,6 +44,29 @@ router.post(
   '/disconnect',
   authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.disconnect(req, res))
+);
+
+// Lead Ads: subscribing the Page to `leadgen` is owner-only and refuses while META_LEADADS_ENABLED is off
+router.post(
+  '/leadads/subscribe',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => {
+    const orgId = req.organizationId;
+    if (!orgId) throw AppError.badRequest('Organization context is required');
+    const result = await leadAdsSubscriptionService.subscribe(orgId);
+    await AuditLog.create({ organizationId: orgId, userId: req.user?.userId, userEmail: req.user?.email, action: 'LEADADS_SUBSCRIBE', resourceType: 'MetaConnection', resourceId: result.pageId, details: { subscribed: result.subscribed, simulated: result.simulated } });
+    return sendSuccess(res, result, 200, { message: 'Page subscription checked' });
+  })
+);
+
+router.get(
+  '/leadads/subscription',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => {
+    const orgId = req.organizationId;
+    if (!orgId) throw AppError.badRequest('Organization context is required');
+    return sendSuccess(res, await leadAdsSubscriptionService.status(orgId));
+  })
 );
 
 // Meta Ads has its own login, separate from the Page connection above

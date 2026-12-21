@@ -11,6 +11,8 @@ export interface IMetaAdsConnection extends Document {
   choices: Array<{ id: string; name: string; currency: string }>;
   tokenExpiresAt?: Date;
   connectedBy?: Types.ObjectId;
+  /** App-scoped Facebook user ID of the person who logged in (ID only), so a deletion request can find this connection */
+  facebookUserId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -26,6 +28,7 @@ const schema = new Schema<IMetaAdsConnection>(
     choices: [{ _id: false, id: String, name: String, currency: String }],
     tokenExpiresAt: Date,
     connectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    facebookUserId: { type: String, index: true, sparse: true },
   },
   { timestamps: true }
 );

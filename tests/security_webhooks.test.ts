@@ -27,12 +27,15 @@ describe('Meta / WhatsApp webhooks', () => {
     mongo = await MongoMemoryServer.create();
     await mongoose.connect(mongo.getUri());
     app = createApp();
+    // Lead Ads is off by default; these tests exercise the lead webhook itself
+    process.env.META_LEADADS_ENABLED = 'true';
     // org A is created first on purpose: the old code sent every unmatched lead to "the first organization"
     orgA = (await Organization.create({ name: 'A', slug: 'a', status: 'ACTIVE' }))._id as mongoose.Types.ObjectId;
     orgB = (await Organization.create({ name: 'B', slug: 'b', status: 'ACTIVE' }))._id as mongoose.Types.ObjectId;
     await MetaConnection.create({ organizationId: orgB, facebookPage: { pageId: 'PAGE_B', pageName: 'B page', connected: true, accessToken: encryptToken('page-token-b') } });
   });
   afterAll(async () => {
+    process.env.META_LEADADS_ENABLED = 'false';
     await mongoose.disconnect();
     await mongo.stop();
   });
@@ -126,13 +129,19 @@ describe('Meta / WhatsApp webhooks', () => {
     });
     it('reads the real contact details from Meta when the webhook carries only the lead id', async () => {
       let url = '';
-      const fetchImpl = async (u: string) => {
+      let auth = '';
+      const fetchImpl = async (u: string, init?: { headers?: Record<string, string> }) => {
         url = u;
+        auth = init?.headers?.Authorization ?? '';
         return { ok: true, json: async () => ({ field_data: [{ name: 'full_name', values: ['Meera Rao'] }, { name: 'phone_number', values: ['+919822200001'] }, { name: 'email', values: ['Meera@Example.com'] }] }) };
       };
       const r = await metaWebhookService.processLeadWebhook(graphPayload('PAGE_B', 'L21'), { fetchImpl });
       expect(r.success).toBe(true);
-      expect(url).toContain('/L21?access_token=page-token-b');
+      expect(url).toContain('/L21?');
+      // the page token travels in the Authorization header, never in the address
+      expect(url).not.toContain('page-token-b');
+      expect(url).not.toContain('access_token');
+      expect(auth).toBe('Bearer page-token-b');
       const lead = await Lead.findOne({ metaLeadId: 'L21' });
       expect(lead).toMatchObject({ name: 'Meera Rao', phone: '+919822200001', email: 'meera@example.com' });
     });

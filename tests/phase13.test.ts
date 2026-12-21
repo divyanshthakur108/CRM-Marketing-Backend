@@ -33,6 +33,8 @@ describe('Phase 13: Lead CRM, Meta Webhooks and Analytics', () => {
     await initAllIndexes();
 
     app = createApp();
+    // Lead Ads is off by default; these tests exercise the lead webhook itself
+    process.env.META_LEADADS_ENABLED = 'true';
 
     // 1. Seed Tenant A
     const orgA = await Organization.create({
@@ -95,6 +97,7 @@ describe('Phase 13: Lead CRM, Meta Webhooks and Analytics', () => {
   });
 
   afterAll(async () => {
+    process.env.META_LEADADS_ENABLED = 'false';
     await mongoose.disconnect();
     await mongod.stop();
   });
@@ -131,7 +134,8 @@ describe('Phase 13: Lead CRM, Meta Webhooks and Analytics', () => {
       expect(lead).toBeDefined();
       expect(lead?.name).toBe('Siddharth Malhotra');
       expect(lead?.source).toBe('META_AD');
-      expect(lead?.consentGiven).toBe(true);
+      // No consent answer came with this delivery, so the lead is NOT marked as consented
+      expect(lead?.consentGiven).toBe(false);
 
       const activities = await LeadActivity.find({ leadId: lead?._id });
       expect(activities.length).toBe(1);

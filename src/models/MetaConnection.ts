@@ -24,6 +24,16 @@ export interface IMetaConnection extends Document {
   reconnectRequired?: boolean;
   tokenExpiresAt?: Date;
   webhookSecret?: string;
+  /**
+   * The app-scoped Facebook user ID of the person who connected (ID only: no name, no email).
+   * Meta's data-deletion and deauthorize callbacks identify a person only by this ID.
+   * Replaced by an anonymous marker when that person asks for their data to be deleted.
+   */
+  facebookUserId?: string;
+  /** Facebook told us the person removed the app: the connection was switched off, nothing is posted */
+  deauthorizedAt?: Date;
+  /** The person asked Facebook to delete their data and it was removed here */
+  dataDeletedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -65,6 +75,9 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
     webhookSecret: {
       type: String,
     },
+    facebookUserId: { type: String, index: true, sparse: true },
+    deauthorizedAt: { type: Date },
+    dataDeletedAt: { type: Date },
   },
   {
     timestamps: true,

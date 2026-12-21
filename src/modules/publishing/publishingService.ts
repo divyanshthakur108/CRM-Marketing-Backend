@@ -9,6 +9,7 @@ import { metaConnectionService } from '../meta/metaConnectionService.js';
 import { AppError } from '../../utils/AppError.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
+import { assertOrganicPublishAllowed } from '../meta/organicGate.js';
 
 export class PublishingService {
   /**
@@ -76,6 +77,9 @@ export class PublishingService {
         'Meta Facebook Page is not connected. Connect Meta integration in settings first.'
       );
     }
+
+    // Real mode only posts when switched on and the Page is allowed. Checked before the token is read or anything is saved.
+    if (env.META_ADAPTER === 'meta') assertOrganicPublishAllowed(conn.facebookPage.pageId);
 
     let pageAccessToken = '';
     try {
@@ -162,6 +166,7 @@ export class PublishingService {
     const adapter = getMetaAdapter();
     const conn = await MetaConnection.findOne({ organizationId: orgId });
     const pageId = conn?.facebookPage.pageId || 'mock_page_101';
+    if (env.META_ADAPTER === 'meta') assertOrganicPublishAllowed(pageId);
     let pageAccessToken = 'EAAB_MOCK_FALLBACK';
     try {
       pageAccessToken = await metaConnectionService.getDecryptedPageAccessToken(organizationId);

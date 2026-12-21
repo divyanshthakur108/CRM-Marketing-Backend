@@ -69,7 +69,7 @@ export const adAccountService = {
       throw new AppError(400, 'INVALID_OAUTH_STATE', 'The ads login could not be verified. Start the connection again.');
     }
     const adapter = getMetaAdapter();
-    let token: { accessToken: string; expiresAt?: Date };
+    let token: { accessToken: string; expiresAt?: Date; facebookUserId?: string };
     let accounts: Awaited<ReturnType<typeof adapter.listAdAccounts>>;
     try {
       token = await adapter.exchangeAdsCode(code, adsRedirectUri());
@@ -89,8 +89,10 @@ export const adAccountService = {
           connectedBy: userId,
           choices: accounts,
           ...(token.expiresAt ? { tokenExpiresAt: token.expiresAt } : {}),
+          // ID only, so a Facebook deletion request can find this login later
+          ...(token.facebookUserId ? { facebookUserId: token.facebookUserId } : {}),
         },
-        $unset: { accountId: '', accountName: '', currency: '', ...(token.expiresAt ? {} : { tokenExpiresAt: '' }) },
+        $unset: { accountId: '', accountName: '', currency: '', ...(token.expiresAt ? {} : { tokenExpiresAt: '' }), ...(token.facebookUserId ? {} : { facebookUserId: '' }) },
       },
       { upsert: true }
     );

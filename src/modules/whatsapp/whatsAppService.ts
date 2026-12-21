@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { Conversation, IConversation, IMessage } from '../../models/Conversation.js';
-import { Lead } from '../../models/Lead.js';
+import { Lead, ILead } from '../../models/Lead.js';
 import { Project } from '../../models/Project.js';
 import { LeadActivity } from '../../models/LeadActivity.js';
 import { getWhatsAppAdapter } from './adapters/index.js';
@@ -26,6 +26,22 @@ export interface SendMessageDTO {
   templateParams?: Record<string, string>;
 }
 
+/**
+ * A promotional WhatsApp message needs recorded consent. For a lead that came from a Facebook form, consent to be
+ * contacted is NOT permission to use WhatsApp: that needs its own opt-in (a separate checkbox on the form).
+ */
+function assertPromotionalAllowed(lead: ILead | null): void {
+  if (!lead || !lead.consentGiven) {
+    throw AppError.forbidden('Cannot send promotional message to contact without recorded consent', 'CONSENT_REQUIRED');
+  }
+  if (lead.source === 'META_AD' && lead.whatsappOptIn !== true) {
+    throw AppError.forbidden(
+      'This lead agreed to be contacted but has not opted in to WhatsApp messages. Record a WhatsApp opt-in first.',
+      'WHATSAPP_OPT_IN_REQUIRED'
+    );
+  }
+}
+
 export class WhatsAppService {
   /**
    * Starts a new WhatsApp thread or appends to an existing one.
@@ -49,12 +65,7 @@ export class WhatsAppService {
     }
 
     if (dto.isPromotional) {
-      if (!lead || !lead.consentGiven) {
-        throw AppError.forbidden(
-          'Cannot send promotional message to contact without recorded consent',
-          'CONSENT_REQUIRED'
-        );
-      }
+      assertPromotionalAllowed(lead);
     }
 
     const adapter = getWhatsAppAdapter();
@@ -132,12 +143,7 @@ export class WhatsAppService {
         lead = await Lead.findOne({ organizationId: orgId, phone: conv.contactPhone });
       }
 
-      if (!lead || !lead.consentGiven) {
-        throw AppError.forbidden(
-          'Cannot send promotional message to contact without recorded consent',
-          'CONSENT_REQUIRED'
-        );
-      }
+      assertPromotionalAllowed(lead);
     }
 
     const adapter = getWhatsAppAdapter();

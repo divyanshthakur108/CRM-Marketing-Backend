@@ -24,6 +24,8 @@ export interface IJob extends Document {
   payload: Record<string, unknown>;
   result?: Record<string, unknown>;
   errorMessage?: string;
+  /** Machine-readable reason when a job was refused on purpose (e.g. ORGANIC_PUBLISHING_DISABLED) */
+  errorCode?: string;
   attempts: number;
   maxAttempts: number;
   nextRunAt?: Date;
@@ -83,6 +85,9 @@ const jobSchema = new Schema<IJob>(
       type: Schema.Types.Mixed,
     },
     errorMessage: {
+      type: String,
+    },
+    errorCode: {
       type: String,
     },
     attempts: {

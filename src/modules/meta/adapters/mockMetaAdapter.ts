@@ -90,6 +90,7 @@ export class MockMetaAdapter implements IMetaAdapter {
           handle: '@apex_developments',
         },
       ],
+      facebookUserId: 'mock_fb_user_1',
     };
   }
 
@@ -116,9 +117,9 @@ export class MockMetaAdapter implements IMetaAdapter {
     return `${redirectUri}?code=mock-code&state=${encodeURIComponent(state)}`;
   }
 
-  async exchangeAdsCode(code: string): Promise<{ accessToken: string; expiresAt?: Date }> {
+  async exchangeAdsCode(code: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string }> {
     if (!code) throw new Error('OAuth authorization code is required');
-    return { accessToken: `MOCK_ADS_TOKEN_${++this.idCounter}` };
+    return { accessToken: `MOCK_ADS_TOKEN_${++this.idCounter}`, facebookUserId: 'mock_fb_user_1' };
   }
 
   async listAdAccounts(): Promise<IMetaAdAccount[]> {

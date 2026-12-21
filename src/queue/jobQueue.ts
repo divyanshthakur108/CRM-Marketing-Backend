@@ -158,6 +158,29 @@ export class JobQueue {
   }
 
   /**
+   * Fails a job for good, with no retry and no backoff. For refusals that would be refused again
+   * (a safety switch that is off), where retrying only repeats the same answer.
+   */
+  public async failJobPermanently(
+    jobId: Types.ObjectId | string,
+    errorMessage: string,
+    errorCode?: string
+  ): Promise<IJob | null> {
+    const job = await Job.findByIdAndUpdate(
+      this.toObjectId(jobId),
+      {
+        $set: { status: 'FAILED', completedAt: new Date(), errorMessage, ...(errorCode ? { errorCode } : {}) },
+        $unset: { nextRunAt: 1 },
+      },
+      { new: true }
+    );
+    if (job) {
+      logger.warn({ jobId: job._id, attempts: job.attempts, errorCode }, 'Job refused and failed permanently (not retried)');
+    }
+    return job;
+  }
+
+  /**
    * Cancels pending jobs for a specific plan item (e.g. when rescheduled outside lead window).
    */
   public async cancelPendingJobsForPlanItem(
