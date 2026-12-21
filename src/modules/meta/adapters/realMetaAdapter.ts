@@ -3,6 +3,8 @@ import {
   IMetaAdapter,
   IMetaPostParams,
   IMetaPostResult,
+  IMetaPhotoParams,
+  IMetaPhotoResult,
   IMetaCampaignParams,
   IMetaAdSetParams,
   IMetaAdCreativeParams,
@@ -16,6 +18,8 @@ import {
 } from './meta.adapter.interface.js';
 import { logger } from '../../../config/logger.js';
 import { assertOrganicPublishAllowed } from '../organicGate.js';
+import { assertPublicMediaLink } from '../feed/localLink.js';
+import { MetaPhotoError } from '../feed/feedErrors.js';
 
 interface MetaApiError {
   message?: string;
@@ -227,6 +231,8 @@ export class RealMetaAdapter implements IMetaAdapter {
   async publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult> {
     // Last line of defence: even a caller that skips the service cannot post to a Page that is not allowed
     assertOrganicPublishAllowed(params.pageId);
+    // Facebook cannot open an address on this server: refuse instead of posting a broken picture
+    assertPublicMediaLink(params.mediaUrl);
     const url = `${this.baseUrl}/${params.pageId}/feed`;
     const body: Record<string, string> = {
       message: params.message,
@@ -251,6 +257,51 @@ export class RealMetaAdapter implements IMetaAdapter {
       postId: data.id || '',
       permalinkUrl: `https://www.facebook.com/${params.pageId}/posts/${data.id}`,
     };
+  }
+
+  /**
+   * One photo with its caption: POST /{page-id}/photos as multipart (`source` = the file, `caption`, `published=true`).
+   * The Page token goes in the Authorization header, never in the address. Facebook never fetches a URL of ours.
+   * A clear Facebook rejection throws MetaPhotoError (with Meta's code); anything else (timeout, dropped connection, 5xx)
+   * is an UNCERTAIN result that the caller must not retry by itself.
+   */
+  async publishPhotoPost(params: IMetaPhotoParams): Promise<IMetaPhotoResult> {
+    // Last line of defence: even a caller that skips the service cannot post to a Page that is not allowed
+    assertOrganicPublishAllowed(params.pageId);
+    const form = new FormData();
+    form.append('source', new Blob([new Uint8Array(params.file)], { type: params.mimeType }), params.filename);
+    form.append('caption', params.caption);
+    form.append('published', 'true');
+    if (params.altText) form.append('alt_text_custom', params.altText);
+    for (const [k, v] of Object.entries(this.proof(params.pageAccessToken))) form.append(k, v);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90_000);
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/${params.pageId}/photos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${params.pageAccessToken}` },
+        body: form,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    let data: { id?: string; post_id?: string; error?: MetaApiError } = {};
+    try {
+      data = (await res.json()) as typeof data;
+    } catch {
+      // an unreadable answer: the post may or may not exist
+      throw new Error(`Facebook answered ${res.status} with a body that could not be read`);
+    }
+    if (!res.ok || data.error) {
+      throw new MetaPhotoError(data.error?.message || 'Facebook did not accept the photo', data.error?.code, data.error?.error_subcode, res.status);
+    }
+    if (!data.id && !data.post_id) throw new Error('Facebook accepted the request but returned no id');
+    const photoId = String(data.id || data.post_id);
+    const postId = String(data.post_id || data.id);
+    return { photoId, postId, permalinkUrl: `https://www.facebook.com/${postId}` };
   }
 
   /** Meta's "appsecret_proof": shows the call comes from this app (Graph API, secure requests) */

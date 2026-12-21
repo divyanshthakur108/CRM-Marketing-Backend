@@ -51,13 +51,13 @@ export function checkFacebookConfig(v: Vars): ConfigCheck[] {
   const allowed = (v.META_REEL_ALLOWED_PAGE_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
   add('META_REEL_ALLOWED_PAGE_IDS', allowed.length > 0, allowed.length ? `allowed Pages: ${allowed.join(', ')}` : 'empty: no Page may receive Reels (safe, but set the test Page id)');
 
-  // Link / text posts: off is the safe state. If someone switches it on, the Page list must name the Page.
+  // Link, text and photo posts: off is the safe state. If someone switches it on, the Page list must name the Page.
   const organicOn = /^(1|true|on)$/i.test(v.META_ORGANIC_PUBLISH_ENABLED || '');
   const organicPages = (v.META_ORGANIC_ALLOWED_PAGE_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
   add(
     'META_ORGANIC_PUBLISH_ENABLED',
     !organicOn || organicPages.length > 0,
-    !organicOn ? 'off (safe: no link/text post can reach a Page)' : organicPages.length ? `ON for Pages: ${organicPages.join(', ')}` : 'ON but no allowed Page is listed: every post is refused'
+    !organicOn ? 'off (safe: no link, text or photo post can reach a Page)' : organicPages.length ? `ON for Pages: ${organicPages.join(', ')}` : 'ON but no allowed Page is listed: every post is refused'
   );
 
   // Lead Ads: off is the safe state. When on, the webhook needs its handshake token and the app secret.

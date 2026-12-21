@@ -28,6 +28,8 @@ export interface IMediaAsset extends Document {
   roomType?: string;
   room?: string;
   actualOrIllustrative: 'ACTUAL' | 'ILLUSTRATIVE';
+  /** For an enhanced image or a badged copy: the untouched file it was made from (originals are always kept) */
+  originalMediaId?: Types.ObjectId;
   rightsConsent: {
     confirmed: boolean;
     by?: Types.ObjectId;
@@ -162,6 +164,7 @@ const mediaAssetSchema = new Schema<IMediaAsset>(
       default: 'APPROVED',
       index: true,
     },
+    originalMediaId: { type: Schema.Types.ObjectId, ref: 'MediaAsset' },
     isCover: {
       type: Boolean,
       default: false,

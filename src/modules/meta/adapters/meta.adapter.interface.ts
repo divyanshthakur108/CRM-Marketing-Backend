@@ -7,6 +7,25 @@ export interface IMetaPostParams {
   headline?: string;
 }
 
+/** One photo for a Page feed post. The file bytes are sent directly; Facebook never fetches a URL of ours. */
+export interface IMetaPhotoParams {
+  pageId: string;
+  pageAccessToken: string;
+  /** The exact text that is posted (already includes any image-label note) */
+  caption: string;
+  file: Buffer;
+  filename: string;
+  mimeType: 'image/jpeg' | 'image/png';
+  altText?: string;
+}
+
+export interface IMetaPhotoResult {
+  photoId: string;
+  /** The feed post's id (Meta's `post_id`; falls back to the photo id if Facebook sends none) */
+  postId: string;
+  permalinkUrl: string;
+}
+
 export interface IMetaPostResult {
   postId: string;
   permalinkUrl: string;
@@ -113,6 +132,8 @@ export interface IMetaAdapter {
   getAuthorizationUrl(state: string): Promise<string>;
   exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult>;
   publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult>;
+  /** Uploads one photo to the Page with its caption (multipart, token in a header). Real mode is gated like every organic post. */
+  publishPhotoPost(params: IMetaPhotoParams): Promise<IMetaPhotoResult>;
   createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }>;
   createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }>;
   getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string>;

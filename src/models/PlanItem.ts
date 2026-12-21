@@ -62,6 +62,44 @@ export interface IPlanItemReel {
   log?: Array<{ at: Date; event: string; detail?: string }>;
 }
 
+/**
+ * A single photo for a Facebook feed post. The photo is a secure media id, never a file path or URL.
+ * `postedMediaId` is the file that is actually sent: the original itself for ACTUAL and non-AI ENHANCED photos,
+ * or a badged COPY for ILLUSTRATIVE and AI-ENHANCED ones (the original is kept and linked).
+ */
+export interface IPlanItemPhoto {
+  /** The image the person chose from the media library */
+  mediaId?: Types.ObjectId;
+  /** The file that is sent to Facebook (same as mediaId unless a badged copy was made) */
+  postedMediaId?: Types.ObjectId;
+  postedMediaKey?: string;
+  /** SHA-256 of the exact bytes that are sent; checked again just before sending */
+  sha256?: string;
+  /** The linked original (required for ENHANCED) */
+  originalMediaId?: Types.ObjectId;
+  /** The person's caption without the label note */
+  caption?: string;
+  /** Chosen by a person; there is no default */
+  assetLabel?: 'ACTUAL' | 'ENHANCED' | 'ILLUSTRATIVE';
+  aiAssisted?: boolean;
+  badge?: 'AI-enhanced' | 'Illustrative';
+  labelConfirmedBy?: Types.ObjectId;
+  labelConfirmedAt?: Date;
+  altText?: string;
+  pageId?: string;
+  approvedHash?: string;
+  approvedAt?: Date;
+  approvedBy?: Types.ObjectId;
+  publicationId?: Types.ObjectId;
+  lastError?: string;
+  lastErrorCode?: number;
+  /** Facebook did not confirm the result: check the Page before sending again */
+  uncertain?: boolean;
+  claimedAt?: Date;
+  attempts?: number;
+  log?: Array<{ at: Date; event: string; detail?: string }>;
+}
+
 export interface IPlanItem extends Document {
   organizationId: Types.ObjectId;
   planId: Types.ObjectId;
@@ -88,6 +126,7 @@ export interface IPlanItem extends Document {
   creativeId?: Types.ObjectId;
   externalPostId?: string;
   reel?: IPlanItemReel;
+  photo?: IPlanItemPhoto;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -234,6 +273,34 @@ const planItemSchema = new Schema<IPlanItem>(
       attempts: { type: Number },
       // who created, submitted, approved, scheduled and published it: { createdBy: { userId, name, at }, ... }
       people: { type: Schema.Types.Mixed },
+      log: {
+        type: [{ _id: false, at: { type: Date }, event: { type: String }, detail: { type: String, maxlength: 400 } }],
+        default: undefined,
+      },
+    },
+    photo: {
+      mediaId: { type: Schema.Types.ObjectId },
+      postedMediaId: { type: Schema.Types.ObjectId },
+      postedMediaKey: { type: String, select: false },
+      sha256: { type: String, select: false },
+      originalMediaId: { type: Schema.Types.ObjectId },
+      caption: { type: String, maxlength: 2000 },
+      assetLabel: { type: String, enum: ['ACTUAL', 'ENHANCED', 'ILLUSTRATIVE'] },
+      aiAssisted: { type: Boolean },
+      badge: { type: String, enum: ['AI-enhanced', 'Illustrative'] },
+      labelConfirmedBy: { type: Schema.Types.ObjectId },
+      labelConfirmedAt: { type: Date },
+      altText: { type: String, maxlength: 400 },
+      pageId: { type: String },
+      approvedHash: { type: String, select: false },
+      approvedAt: { type: Date },
+      approvedBy: { type: Schema.Types.ObjectId },
+      publicationId: { type: Schema.Types.ObjectId, ref: 'FeedPublication' },
+      lastError: { type: String },
+      lastErrorCode: { type: Number },
+      uncertain: { type: Boolean },
+      claimedAt: { type: Date },
+      attempts: { type: Number },
       log: {
         type: [{ _id: false, at: { type: Date }, event: { type: String }, detail: { type: String, maxlength: 400 } }],
         default: undefined,

@@ -2,6 +2,8 @@ import {
   IMetaAdapter,
   IMetaPostParams,
   IMetaPostResult,
+  IMetaPhotoParams,
+  IMetaPhotoResult,
   IMetaCampaignParams,
   IMetaAdSetParams,
   IMetaAdCreativeParams,
@@ -40,6 +42,8 @@ export class MockMetaAdapter implements IMetaAdapter {
       organic: 0,
     };
     this.simulateFailureOnStep = null;
+    this.photoPosts = [];
+    this.simulatePhotoFailure = null;
   }
 
   public setSimulatedFailure(
@@ -106,6 +110,35 @@ export class MockMetaAdapter implements IMetaAdapter {
       postId,
       permalinkUrl: `https://www.facebook.com/${params.pageId}/posts/${postId}`,
     };
+  }
+
+  /** Test hook: every photo post "sent" (the token is never kept) */
+  photoPosts: Array<{ pageId: string; caption: string; filename: string; mimeType: string; bytes: number; sha256: string; altText?: string; tokenPresent: boolean }> = [];
+  /** Test hook: make the next photo post fail. 'definite' = Facebook said no; 'uncertain' = no answer (timeout) */
+  simulatePhotoFailure: 'definite' | 'uncertain' | null = null;
+
+  async publishPhotoPost(params: IMetaPhotoParams): Promise<IMetaPhotoResult> {
+    const { createHash } = await import('crypto');
+    this.photoPosts.push({
+      pageId: params.pageId,
+      caption: params.caption,
+      filename: params.filename,
+      mimeType: params.mimeType,
+      bytes: params.file.length,
+      sha256: createHash('sha256').update(params.file).digest('hex'),
+      altText: params.altText,
+      tokenPresent: Boolean(params.pageAccessToken),
+    });
+    if (this.simulatePhotoFailure === 'definite') {
+      const { MetaPhotoError } = await import('../feed/feedErrors.js');
+      throw new MetaPhotoError('Simulated Meta rejection (the photo was not accepted)', 100, undefined, 400);
+    }
+    if (this.simulatePhotoFailure === 'uncertain') {
+      throw new Error('Simulated network timeout while uploading');
+    }
+    const photoId = `mock_photo_${++this.idCounter}`;
+    const postId = `${params.pageId}_${photoId}`;
+    return { photoId, postId, permalinkUrl: `https://www.facebook.com/${postId}` };
   }
 
   /** Test hook: what was sent for each step, and the state each simulated object is in */
