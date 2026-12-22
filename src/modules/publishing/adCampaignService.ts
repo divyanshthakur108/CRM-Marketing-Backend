@@ -19,6 +19,7 @@ import { GOALS, Goal, parseAdSettings, AdSettings, today, daysBetween, maxDailyB
 import { loadAdImage, loadAdVideo, isVideo } from './adMedia.js';
 import { adAccountService } from './adAccountService.js';
 import { Actor, assertHumanActor, assertMayAuthorizeSpend } from './adAuthority.js';
+import { assertAdsNotStopped } from './adKillSwitch.js';
 
 export type { Actor } from './adAuthority.js';
 
@@ -37,12 +38,19 @@ function assertLiveAllowed(name: 'META_ADS_ENABLED' | 'META_ADS_WRITES_ENABLED' 
 async function audit(campaign: ICampaign, action: string, actor: Actor) {
   await AuditLog.create({
     organizationId: campaign.organizationId,
-    userId: actor.userId,
+    // an automatic process has no person behind it: the entry says so instead of failing
+    userId: Types.ObjectId.isValid(String(actor.userId ?? '')) ? actor.userId : undefined,
     userEmail: actor.email,
     action,
     resourceType: 'Campaign',
     resourceId: String(campaign._id),
-    details: { name: campaign.name, dailyBudget: campaign.dailyBudget, startDate: campaign.startDate, endDate: campaign.endDate },
+    details: {
+      name: campaign.name,
+      dailyBudget: campaign.dailyBudget,
+      startDate: campaign.startDate,
+      endDate: campaign.endDate,
+      ...(actor.automation ? { automation: true } : {}),
+    },
   });
 }
 
@@ -165,6 +173,7 @@ async function uploadMedia(campaign: ICampaign, creative: ICreative, auth: { acc
 
 /** Creates the campaign, ad set, creative and ad, all PAUSED. Finished steps are never repeated. */
 async function push(campaign: ICampaign): Promise<ICampaign> {
+  await assertAdsNotStopped(campaign.organizationId);
   assertLiveAllowed('META_ADS_ENABLED');
   assertLiveAllowed('META_ADS_WRITES_ENABLED');
   const orgId = String(campaign.organizationId);
@@ -322,6 +331,7 @@ export const adCampaignService = {
 
   async approve(organizationId: string, id: string, revision: unknown, actor: Actor, autoActivate = false): Promise<ICampaign> {
     await assertMayAuthorizeSpend(organizationId, actor);
+    await assertAdsNotStopped(organizationId);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'PENDING') throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
     if (Number(revision) !== campaign.revision) {
@@ -363,6 +373,7 @@ export const adCampaignService = {
   /** Retry after a failed step; only for a campaign the owner approved */
   async resume(organizationId: string, id: string, actor: Actor): Promise<ICampaign> {
     await assertMayAuthorizeSpend(organizationId, actor);
+    await assertAdsNotStopped(organizationId);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'APPROVED') throw new AppError(409, 'NOT_APPROVED', 'The owner has not approved this campaign');
     await assertWithinBudget(campaign);
@@ -371,6 +382,7 @@ export const adCampaignService = {
 
   async activate(organizationId: string, id: string, actor: Actor): Promise<ICampaign> {
     await assertMayAuthorizeSpend(organizationId, actor);
+    await assertAdsNotStopped(organizationId);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'APPROVED') throw new AppError(409, 'NOT_APPROVED', 'The owner has not approved this campaign');
     if (campaign.completedSteps.length < 4 || !campaign.metaCampaignId || !campaign.metaAdSetId || !campaign.metaAdId) {
@@ -389,9 +401,12 @@ export const adCampaignService = {
       await adapter.setObjectStatus(accessToken, campaign.metaAdSetId, 'ACTIVE');
       await adapter.setObjectStatus(accessToken, campaign.metaCampaignId, 'ACTIVE');
       const real = await adapter.getObjectStatus(accessToken, campaign.metaCampaignId);
+      // a Stop All Ads that arrived while this was starting wins: the catch below pauses it again
+      await assertAdsNotStopped(campaign.organizationId);
       campaign.set({ status: real.status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED', metaEffectiveStatus: real.effectiveStatus, metaCheckedAt: new Date() });
     } catch (err) {
       await adapter.setObjectStatus(accessToken, campaign.metaCampaignId, 'PAUSED').catch(() => undefined);
+      if (err instanceof AppError && err.code === 'ADS_STOPPED') throw err;
       logger.error({ campaignId: id, message: messageOf(err) }, 'Activation failed');
       throw new AppError(502, 'META_STATUS_FAILED', 'Meta did not confirm the activation. Press Sync and check Ads Manager.');
     }

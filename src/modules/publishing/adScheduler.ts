@@ -4,6 +4,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { adCampaignService } from './adCampaignService.js';
 import { mayAuthorizeSpend } from './adAuthority.js';
+import { assertAdsNotStopped } from './adKillSwitch.js';
 import { today } from './adRules.js';
 
 const flag = (name: string) => /^(1|true|on)$/i.test(process.env[name] || '');
@@ -22,6 +23,12 @@ export async function runAdTick(): Promise<void> {
     completedSteps: { $size: 4 },
   });
   for (const campaign of due) {
+    // a Stop All Ads is never overridden by the timer: the campaign is left untouched and nothing is claimed
+    try {
+      await assertAdsNotStopped(campaign.organizationId);
+    } catch {
+      continue;
+    }
     // taken once: a failure is shown to the owner, never retried by itself
     const claimed = await Campaign.updateOne({ _id: campaign._id, autoActivate: true }, { $set: { autoActivate: false } });
     if (!claimed.modifiedCount) continue;

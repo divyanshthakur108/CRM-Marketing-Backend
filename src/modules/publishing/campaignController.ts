@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { publishingService } from './publishingService.js';
 import { adCampaignService, Actor } from './adCampaignService.js';
+import { adStopService } from './adStopService.js';
 import { hasPermission } from '../../config/permissions.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
@@ -67,6 +68,22 @@ export const campaignController = {
     const run = status === 'ACTIVE' ? adCampaignService.activate : adCampaignService.pause;
     const campaign = await run(orgOf(req), req.params.id, actorOf(req));
     return sendSuccess(res, campaign, 200, { message: `Campaign status updated to ${campaign.status}` });
+  },
+
+  /** Emergency: pause every ad of this client. Marketing managers, owners and the platform admin. */
+  async stopAll(req: Request, res: Response) {
+    const result = await adStopService.stopOrganization(orgOf(req), actorOf(req), req.body?.reason);
+    return sendSuccess(res, result, 200, { message: result.message });
+  },
+
+  /** Lift the stop for this client. Owner or platform admin. Nothing restarts by itself. */
+  async releaseStop(req: Request, res: Response) {
+    const result = await adStopService.releaseOrganization(orgOf(req), actorOf(req));
+    return sendSuccess(res, result, 200, { message: result.message });
+  },
+
+  async stopStatus(req: Request, res: Response) {
+    return sendSuccess(res, await adStopService.status(orgOf(req)), 200);
   },
 
   async sync(req: Request, res: Response) {

@@ -10,6 +10,11 @@ const router = Router();
 router.use(authenticate);
 router.use(resolveTenant);
 
+// Emergency stop. Declared first so "stop-all" is never read as a campaign id.
+router.get('/stop-all/status', authorize('campaigns:read'), asyncHandler((req: Request, res: Response) => campaignController.stopStatus(req, res)));
+router.post('/stop-all', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.stopAll(req, res)));
+router.post('/stop-all/release', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.releaseStop(req, res)));
+
 router.get(
   '/',
   authorize('campaigns:read'),

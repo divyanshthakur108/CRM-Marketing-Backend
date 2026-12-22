@@ -44,3 +44,46 @@ export async function assertMayAuthorizeSpend(organizationId: string, actor: Act
     throw AppError.forbidden('Only the owner or a platform admin can authorize ad spend', 'INSUFFICIENT_PERMISSIONS');
   }
 }
+
+/** An active person who is the Platform Admin. Never throws. */
+export async function isActivePlatformAdmin(userId: unknown): Promise<boolean> {
+  if (!Types.ObjectId.isValid(String(userId ?? ''))) return false;
+  const user = await User.findById(String(userId));
+  return Boolean(user && user.status === 'active' && user.isPlatformAdmin);
+}
+
+/** May this person press "Stop All Ads" for this client: the Platform Admin, or anyone who prepares ads there (owner, marketing manager). */
+export async function mayStopAds(userId: unknown, organizationId: unknown): Promise<boolean> {
+  if (!Types.ObjectId.isValid(String(userId ?? ''))) return false;
+  const user = await User.findById(String(userId));
+  if (!user || user.status !== 'active') return false;
+  if (user.isPlatformAdmin) return true;
+  if (!Types.ObjectId.isValid(String(organizationId ?? ''))) return false;
+  const membership = await Membership.findOne({ userId: user._id, organizationId, status: 'ACTIVE' });
+  return Boolean(membership && hasPermission(membership.role, 'campaigns:publish'));
+}
+
+/**
+ * Stopping is the SAFE direction, so a safety process (automation) may stop ads; it can never release them.
+ * A person needs to belong to the client with ad-preparing rights (or be the Platform Admin).
+ * For the platform-wide stop, pass no organization: then only the Platform Admin (or a safety process) may.
+ */
+export async function assertMayStop(organizationId: string | undefined, actor: Actor | undefined): Promise<void> {
+  if (actor?.automation === true) return;
+  assertHumanActor(actor);
+  const allowed = organizationId ? await mayStopAds(actor.userId, organizationId) : await isActivePlatformAdmin(actor.userId);
+  if (!allowed) {
+    throw AppError.forbidden(
+      organizationId ? 'You are not allowed to stop ads for this client' : 'Only a platform admin can stop ads for the whole platform',
+      'INSUFFICIENT_PERMISSIONS'
+    );
+  }
+}
+
+/** Releasing the platform-wide stop: the Platform Admin only, never automation */
+export async function assertMayReleasePlatform(actor: Actor | undefined): Promise<void> {
+  assertHumanActor(actor);
+  if (!(await isActivePlatformAdmin(actor.userId))) {
+    throw AppError.forbidden('Only a platform admin can release the platform-wide stop', 'INSUFFICIENT_PERMISSIONS');
+  }
+}
