@@ -76,8 +76,10 @@ export async function processNextJob(queueName: string = 'media-rendering'): Pro
         organizationId: string;
       };
 
-      // only an owner-approved campaign can be continued
-      const campaign = await adCampaignService.resume(organizationId, campaignId);
+      // only an owner-approved campaign can be continued, and only while its approver may still authorize spend
+      const { Campaign } = await import('./models/Campaign.js');
+      const approval = await Campaign.findOne({ _id: campaignId, organizationId }).select('approvedBy');
+      const campaign = await adCampaignService.resume(organizationId, campaignId, { userId: String(approval?.approvedBy ?? '') });
       const completed = await jobQueue.completeJob(job._id, {
         campaignId: campaign._id.toString(),
         metaCampaignId: campaign.metaCampaignId,

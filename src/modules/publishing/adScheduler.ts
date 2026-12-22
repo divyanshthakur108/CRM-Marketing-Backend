@@ -1,25 +1,14 @@
 /** Starts campaigns the owner asked to start by themselves, and refreshes running ones. Off unless switched on. */
 import { Campaign } from '../../models/Campaign.js';
-import { User } from '../../models/User.js';
-import { Membership } from '../../models/Membership.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
-import { hasPermission } from '../../config/permissions.js';
 import { adCampaignService } from './adCampaignService.js';
+import { mayAuthorizeSpend } from './adAuthority.js';
 import { today } from './adRules.js';
 
 const flag = (name: string) => /^(1|true|on)$/i.test(process.env[name] || '');
 const EVERY_MS = 5 * 60000;
 const SYNC_AFTER_MS = 15 * 60000;
-
-/** The permission is checked when the money starts to flow, not only when it was approved */
-async function stillMayAuthorize(userId: unknown, organizationId: unknown): Promise<boolean> {
-  const user = await User.findById(userId);
-  if (!user || user.status !== 'active') return false;
-  if (user.isPlatformAdmin) return true;
-  const membership = await Membership.findOne({ userId: user._id, organizationId, status: 'ACTIVE' });
-  return Boolean(membership && hasPermission(membership.role, 'ads:authorize'));
-}
 
 export async function runAdTick(): Promise<void> {
   if (env.META_ADAPTER === 'meta' && !flag('META_ADS_ACTIVATION_ENABLED')) return;
@@ -37,7 +26,7 @@ export async function runAdTick(): Promise<void> {
     const claimed = await Campaign.updateOne({ _id: campaign._id, autoActivate: true }, { $set: { autoActivate: false } });
     if (!claimed.modifiedCount) continue;
     try {
-      if (!(await stillMayAuthorize(campaign.approvedBy, campaign.organizationId))) {
+      if (!(await mayAuthorizeSpend(campaign.approvedBy, campaign.organizationId))) {
         throw new Error('The person who approved it can no longer authorize spending');
       }
       await adCampaignService.activate(String(campaign.organizationId), String(campaign._id), { userId: String(campaign.approvedBy) });

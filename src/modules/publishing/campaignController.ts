@@ -54,7 +54,7 @@ export const campaignController = {
   },
 
   async resume(req: Request, res: Response) {
-    const campaign = await adCampaignService.resume(orgOf(req), req.params.id);
+    const campaign = await adCampaignService.resume(orgOf(req), req.params.id, actorOf(req));
     return sendSuccess(res, campaign, 200, { message: 'Campaign deployment resumed and completed successfully' });
   },
 

@@ -18,11 +18,9 @@ import { getMetaAdapter } from '../meta/adapters/index.js';
 import { GOALS, Goal, parseAdSettings, AdSettings, today, daysBetween, maxDailyBudget } from './adRules.js';
 import { loadAdImage, loadAdVideo, isVideo } from './adMedia.js';
 import { adAccountService } from './adAccountService.js';
+import { Actor, assertHumanActor, assertMayAuthorizeSpend } from './adAuthority.js';
 
-export interface Actor {
-  userId: string;
-  email?: string;
-}
+export type { Actor } from './adAuthority.js';
 
 const LOCK_MS = 10 * 60000;
 const live = () => env.META_ADAPTER === 'meta';
@@ -288,6 +286,7 @@ export const adCampaignService = {
   },
 
   async edit(organizationId: string, id: string, body: Record<string, unknown>, actor: Actor): Promise<ICampaign> {
+    assertHumanActor(actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus === 'APPROVED' || campaign.completedSteps.length) {
       throw new AppError(409, 'CAMPAIGN_LOCKED', 'An approved campaign cannot be edited. Pause it and prepare a new one.');
@@ -311,6 +310,7 @@ export const adCampaignService = {
   },
 
   async submit(organizationId: string, id: string, actor: Actor): Promise<ICampaign> {
+    assertHumanActor(actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'DRAFT') throw new AppError(409, 'NOT_DRAFT', 'Only a draft can be submitted');
     if (!campaign.startDate) throw new AppError(422, 'INVALID_AD_SETTINGS', 'The campaign has no dates. Edit it first.');
@@ -321,6 +321,7 @@ export const adCampaignService = {
   },
 
   async approve(organizationId: string, id: string, revision: unknown, actor: Actor, autoActivate = false): Promise<ICampaign> {
+    await assertMayAuthorizeSpend(organizationId, actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'PENDING') throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
     if (Number(revision) !== campaign.revision) {
@@ -350,6 +351,7 @@ export const adCampaignService = {
   },
 
   async reject(organizationId: string, id: string, reason: unknown, actor: Actor): Promise<ICampaign> {
+    await assertMayAuthorizeSpend(organizationId, actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'PENDING') throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
     campaign.set({ approvalStatus: 'REJECTED', rejectedReason: String(reason || '').slice(0, 500), dedupeKey: undefined });
@@ -359,7 +361,8 @@ export const adCampaignService = {
   },
 
   /** Retry after a failed step; only for a campaign the owner approved */
-  async resume(organizationId: string, id: string): Promise<ICampaign> {
+  async resume(organizationId: string, id: string, actor: Actor): Promise<ICampaign> {
+    await assertMayAuthorizeSpend(organizationId, actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'APPROVED') throw new AppError(409, 'NOT_APPROVED', 'The owner has not approved this campaign');
     await assertWithinBudget(campaign);
@@ -367,6 +370,7 @@ export const adCampaignService = {
   },
 
   async activate(organizationId: string, id: string, actor: Actor): Promise<ICampaign> {
+    await assertMayAuthorizeSpend(organizationId, actor);
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'APPROVED') throw new AppError(409, 'NOT_APPROVED', 'The owner has not approved this campaign');
     if (campaign.completedSteps.length < 4 || !campaign.metaCampaignId || !campaign.metaAdSetId || !campaign.metaAdId) {
