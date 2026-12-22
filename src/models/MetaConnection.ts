@@ -22,6 +22,8 @@ export interface IMetaConnection extends Document {
   systemUserActive: boolean;
   /** Facebook said the token is expired or permissions were removed */
   reconnectRequired?: boolean;
+  /** What Facebook said the saved Page token is allowed to do, from its last check (see permissionCheck.ts) */
+  permissionCheck?: { granted: string[]; missing: string[]; checkedAt: Date };
   tokenExpiresAt?: Date;
   webhookSecret?: string;
   /**
@@ -69,6 +71,10 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
       default: false,
     },
     reconnectRequired: { type: Boolean, default: false },
+    permissionCheck: {
+      type: new Schema({ granted: [String], missing: [String], checkedAt: Date }, { _id: false }),
+      required: false,
+    },
     tokenExpiresAt: {
       type: Date,
     },

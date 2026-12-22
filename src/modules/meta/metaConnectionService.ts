@@ -8,9 +8,10 @@ import { env } from '../../config/env.js';
 import { signOAuthState, verifyOAuthState } from './oauthState.js';
 import { assertSafeToStoreRealTokens } from './tokenSafety.js';
 import { PendingMetaSelection } from '../../models/PendingMetaSelection.js';
+import { REEL_REQUIRED_PERMISSIONS, checkReelPermissions, missingPermissionsMessage } from './permissionCheck.js';
 
 export type CallbackOutcome =
-  | { kind: 'connected' }
+  | { kind: 'connected'; missingPermissions: string[] }
   | { kind: 'select_page'; selectionId: string; pages: Array<{ id: string; name: string }> };
 
 interface ChosenAccounts {
@@ -74,8 +75,8 @@ export class MetaConnectionService {
       return { kind: 'select_page', selectionId: String(pending._id), pages: pages.map((p) => ({ id: p.id, name: p.name })) };
     }
 
-    await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram, facebookUserId: result.facebookUserId });
-    return { kind: 'connected' };
+    const saved = await this.completeConnection(organizationId, { page: pages[0], adAccount, instagram, facebookUserId: result.facebookUserId });
+    return { kind: 'connected', missingPermissions: saved.permissionCheck?.missing ?? [] };
   }
 
   /** Finishes a connection after the person chose one of the Pages they shared. */
@@ -101,22 +102,22 @@ export class MetaConnectionService {
     const adapter = getMetaAdapter();
     const { page, adAccount, instagram } = chosen;
 
-    // Ask Facebook about the Page token itself: refuse a token that is already invalid, and keep its real expiry
-    let expiresAt: Date | undefined;
-    if (live) {
-      let info;
-      try {
-        info = await adapter.inspectToken(page.accessToken);
-      } catch (err) {
-        logger.warn({ organizationId, err: err instanceof Error ? err.message : 'unknown' }, 'Could not check the Page token with Facebook');
-        throw new AppError(502, 'TOKEN_CHECK_FAILED', 'Facebook could not confirm this Page token. Try again in a moment.');
-      }
-      if (!info.isValid) {
-        throw new AppError(422, 'TOKEN_INVALID', 'Facebook says this Page token is not valid. Connect Facebook again.');
-      }
-      expiresAt = info.expiresAt;
-    } else {
-      expiresAt = new Date(Date.now() + 60 * 24 * 3600 * 1000);
+    // Ask Facebook about the Page token itself: refuse a token that is already invalid, keep its real expiry,
+    // and note which permissions it really has (an incomplete connection is saved, but never counts as ready for Reels)
+    let info;
+    try {
+      info = await adapter.inspectToken(page.accessToken);
+    } catch (err) {
+      logger.warn({ organizationId, err: err instanceof Error ? err.message : 'unknown' }, 'Could not check the Page token with Facebook');
+      throw new AppError(502, 'TOKEN_CHECK_FAILED', 'Facebook could not confirm this Page token. Try again in a moment.');
+    }
+    if (!info.isValid) {
+      throw new AppError(422, 'TOKEN_INVALID', 'Facebook says this Page token is not valid. Connect Facebook again.');
+    }
+    const expiresAt: Date | undefined = live ? info.expiresAt : new Date(Date.now() + 60 * 24 * 3600 * 1000);
+    const permissions = checkReelPermissions(info.scopes);
+    if (permissions.missing.length) {
+      logger.warn({ organizationId, missing: permissions.missing }, 'The Facebook connection is missing permissions needed for Reels');
     }
 
     // Encrypt Page Access Token using AES-256-GCM
@@ -126,6 +127,7 @@ export class MetaConnectionService {
       adAccount: { accountId: adAccount?.id || '', name: adAccount?.name || '', currency: adAccount?.currency || 'INR', connected: Boolean(adAccount) },
       systemUserActive: true,
       reconnectRequired: false,
+      permissionCheck: { ...permissions, checkedAt: new Date() },
     };
     // A new connection ends any earlier "removed the app" state
     const unset: Record<string, ''> = { deauthorizedAt: '', dataDeletedAt: '' };
@@ -142,10 +144,72 @@ export class MetaConnectionService {
   }
 
   /**
+   * Asks Facebook what the saved Page token can do right now, and saves the answer.
+   * A token Facebook no longer accepts (access revoked or expired) switches the connection to "reconnect required".
+   * Throws with a clear message when the answer cannot be had; it never guesses that permissions are fine.
+   */
+  async verifyPermissions(organizationId: string): Promise<{ granted: string[]; missing: string[] }> {
+    const conn = await MetaConnection.findOne({ organizationId });
+    if (!conn?.facebookPage.connected || !conn.facebookPage.accessToken) {
+      throw new AppError(422, 'META_PAGE_NOT_CONNECTED', 'Facebook Page is not connected.');
+    }
+    const live = env.META_ADAPTER === 'meta';
+    let token = '';
+    try {
+      token = decryptTokenWithFallback(conn.facebookPage.accessToken);
+    } catch {
+      if (live) {
+        await MetaConnection.updateOne({ organizationId }, { $set: { reconnectRequired: true } });
+        throw new AppError(422, 'META_RECONNECT_REQUIRED', 'The saved Facebook access cannot be read. Reconnect Facebook.');
+      }
+    }
+    let info;
+    try {
+      info = await getMetaAdapter().inspectToken(token);
+    } catch (err) {
+      logger.warn({ organizationId, err: err instanceof Error ? err.message : 'unknown' }, 'Could not check the Page permissions with Facebook');
+      throw new AppError(502, 'TOKEN_CHECK_FAILED', 'Facebook could not confirm the permissions right now. Nothing was changed. Try again in a moment.');
+    }
+    if (!info.isValid) {
+      await MetaConnection.updateOne(
+        { organizationId },
+        { $set: { reconnectRequired: true, permissionCheck: { granted: [], missing: [...REEL_REQUIRED_PERMISSIONS], checkedAt: new Date() } } }
+      );
+      throw new AppError(422, 'TOKEN_INVALID', 'Facebook says the saved Page token is no longer valid (access was removed or has expired). Reconnect Facebook.');
+    }
+    const result = checkReelPermissions(info.scopes);
+    await MetaConnection.updateOne({ organizationId }, { $set: { permissionCheck: { ...result, checkedAt: new Date() } } });
+    return result;
+  }
+
+  /**
+   * The gate for Reel publishing: the connection must be known to hold every required permission.
+   * A connection saved before permissions were recorded is checked with Facebook now.
+   */
+  async assertReelReady(organizationId: string): Promise<void> {
+    const conn = await MetaConnection.findOne({ organizationId });
+    const result = conn?.permissionCheck ?? (await this.verifyPermissions(organizationId));
+    if (result.missing.length) {
+      throw new AppError(422, 'META_PERMISSIONS_MISSING', missingPermissionsMessage(result.missing));
+    }
+  }
+
+  /**
    * Retrieves connection status for tenant without exposing unencrypted secrets.
    */
   async getConnectionStatus(organizationId: string) {
-    const conn = await MetaConnection.findOne({ organizationId });
+    let conn = await MetaConnection.findOne({ organizationId });
+
+    // A connection saved before permissions were recorded is checked once, so the answer is real, not assumed
+    let permissionCheckError: string | undefined;
+    if (conn?.facebookPage.connected && conn.facebookPage.accessToken && !conn.permissionCheck && !/mock/i.test(conn.facebookPage.pageId || '')) {
+      try {
+        await this.verifyPermissions(organizationId);
+      } catch (err) {
+        permissionCheckError = err instanceof AppError ? err.message : 'The permissions could not be checked.';
+      }
+      conn = (await MetaConnection.findOne({ organizationId })) ?? conn;
+    }
 
     if (!conn) {
       return {
@@ -199,6 +263,22 @@ export class MetaConnectionService {
       tokenExpired: Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
       reconnectRequired: Boolean(conn.reconnectRequired) || Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now()),
       reelsEnabled: /^(1|true|on)$/i.test(process.env.META_REEL_PUBLISH_ENABLED || ''),
+      reelPermissions: (() => {
+        const check = conn.permissionCheck;
+        const checked = Boolean(check);
+        const missing = check?.missing ?? [];
+        const expired = Boolean(conn.tokenExpiresAt && conn.tokenExpiresAt.getTime() < Date.now());
+        return {
+          required: [...REEL_REQUIRED_PERMISSIONS],
+          checked,
+          granted: check?.granted ?? [],
+          missing,
+          checkedAt: check?.checkedAt,
+          // ready only when Facebook has been asked and every required permission is there
+          ready: Boolean(pageReal && conn.facebookPage.connected && checked && missing.length === 0 && !conn.reconnectRequired && !expired),
+          message: missing.length ? missingPermissionsMessage(missing) : checked ? undefined : permissionCheckError ?? 'The permissions have not been checked yet.',
+        };
+      })(),
       disclaimer:
         env.META_ADAPTER === 'meta'
           ? 'Live Meta connection. Publishing needs the matching permissions on your Meta app.'

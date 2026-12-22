@@ -188,6 +188,8 @@ export class ReelPublishingService {
     }
     const pageId = conn.facebookPage.pageId;
     assertPageAllowed(pageId);
+    // the connection must hold every permission a Reel needs; an incomplete one is refused with the names of what is missing
+    await metaConnectionService.assertReelReady(organizationId);
 
     const sha256 = await sha256Of(file);
     const dedupeKey = `${organizationId}:${pageId}:${sha256}`;
@@ -361,6 +363,7 @@ export class ReelPublishingService {
     if (conn.reconnectRequired) throw new AppError(422, 'META_RECONNECT_REQUIRED', 'Reconnect Facebook first.');
     if (conn.facebookPage.pageId !== record.pageId) throw new AppError(409, 'PAGE_CHANGED', 'The connected Page changed. Send the video again as a new Reel.');
     assertPageAllowed(record.pageId);
+    await metaConnectionService.assertReelReady(organizationId);
 
     let resume = false;
     let offset = 0;

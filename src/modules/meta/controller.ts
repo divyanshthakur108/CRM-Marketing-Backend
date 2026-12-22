@@ -3,6 +3,12 @@ import { metaConnectionService } from './metaConnectionService.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
 
+/** Connected, but never reported as fully ready when Reel permissions are missing */
+const connectedMessage = (status: { reelPermissions?: { missing: string[]; message?: string } }): string =>
+  status.reelPermissions?.missing.length
+    ? `Facebook is connected, but it is not ready for Reels. ${status.reelPermissions.message ?? ''}`.trim()
+    : 'Meta account connected successfully';
+
 export class MetaController {
   async getConnectUrl(req: Request, res: Response) {
     const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
@@ -35,7 +41,7 @@ export class MetaController {
     }
     // Return the safe status view, never the saved record (it holds the encrypted token)
     const status = await metaConnectionService.getConnectionStatus(orgId);
-    return sendSuccess(res, status, 200, { message: 'Meta account connected successfully' });
+    return sendSuccess(res, status, 200, { message: connectedMessage(status) });
   }
 
   async selectPage(req: Request, res: Response) {
@@ -49,7 +55,7 @@ export class MetaController {
     }
     await metaConnectionService.selectPage(orgId, selectionId, pageId);
     const status = await metaConnectionService.getConnectionStatus(orgId);
-    return sendSuccess(res, status, 200, { message: 'Meta account connected successfully' });
+    return sendSuccess(res, status, 200, { message: connectedMessage(status) });
   }
 
   async getStatus(req: Request, res: Response) {
