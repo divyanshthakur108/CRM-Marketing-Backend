@@ -15,6 +15,11 @@ router.get('/stop-all/status', authorize('campaigns:read'), asyncHandler((req: R
 router.post('/stop-all', authorize('campaigns:publish'), asyncHandler((req: Request, res: Response) => campaignController.stopAll(req, res)));
 router.post('/stop-all/release', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.releaseStop(req, res)));
 
+// Spending limits. Reading is open to anyone who can see campaigns; changing needs the owner or the platform admin
+// (marketing managers cannot), and the service decides whether the change is allowed (an owner can only lower).
+router.get('/spend-limits', authorize('campaigns:read'), asyncHandler((req: Request, res: Response) => campaignController.spendLimits(req, res)));
+router.put('/spend-limits', authorize('ads:authorize'), asyncHandler((req: Request, res: Response) => campaignController.setSpendLimits(req, res)));
+
 router.get(
   '/',
   authorize('campaigns:read'),

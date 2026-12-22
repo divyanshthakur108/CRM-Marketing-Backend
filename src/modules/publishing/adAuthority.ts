@@ -87,3 +87,11 @@ export async function assertMayReleasePlatform(actor: Actor | undefined): Promis
     throw AppError.forbidden('Only a platform admin can release the platform-wide stop', 'INSUFFICIENT_PERMISSIONS');
   }
 }
+
+/** Changing the platform-wide spending limits: the Platform Admin only, never automation */
+export async function assertMayManagePlatformLimits(actor: Actor | undefined): Promise<void> {
+  assertHumanActor(actor);
+  if (!(await isActivePlatformAdmin(actor.userId))) {
+    throw AppError.forbidden('Only a platform admin can change the platform-wide spending limits', 'INSUFFICIENT_PERMISSIONS');
+  }
+}

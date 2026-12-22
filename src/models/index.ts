@@ -17,6 +17,7 @@ export * from './Job.js';
 export * from './MetaConnection.js';
 export * from './MetaAdsConnection.js';
 export * from './AdsKillSwitch.js';
+export * from './AdSpendLimit.js';
 export * from './Campaign.js';
 export * from './PublishedPost.js';
 export * from './Insight.js';

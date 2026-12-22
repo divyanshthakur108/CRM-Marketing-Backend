@@ -24,6 +24,7 @@ import { metaRouter } from './modules/meta/routes.js';
 import { publishingRouter } from './modules/publishing/routes.js';
 import { campaignsRouter } from './modules/publishing/campaignRoutes.js';
 import { adStopAdminRouter } from './modules/publishing/adStopAdminRoutes.js';
+import { adSpendAdminRouter } from './modules/publishing/adSpendAdminRoutes.js';
 import { leadsRouter } from './modules/leads/routes.js';
 import { webhooksRouter } from './modules/webhooks/routes.js';
 import { metaCallbacksRouter } from './modules/meta/callbackRoutes.js';
@@ -146,6 +147,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/admin/creative-lab', creativeLabRouter);
   app.use('/api/v1/admin/organizations', adminRouter);
   app.use('/api/v1/admin/ads', adStopAdminRouter);
+  app.use('/api/v1/admin/ads', adSpendAdminRouter);
   app.use('/api/v1/onboarding', onboardingRouter);
   app.use('/api/v1/notifications', notificationsRouter);
   app.use('/api/v1/team', teamRouter);

@@ -20,6 +20,7 @@ import {
   Budget,
 } from '../src/models/index.js';
 import { initAllIndexes } from '../src/models/initIndexes.js';
+import { raiseSpendDefaults } from './helpers/spendLimitDefaults.js';
 import { encryptToken, decryptToken } from '../src/utils/crypto.js';
 import { mockMetaAdapter } from '../src/modules/meta/adapters/mockMetaAdapter.js';
 import { publishingService } from '../src/modules/publishing/publishingService.js';
@@ -45,7 +46,9 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
   let samplePlanItem: any;
   let sampleCreative: any;
 
+  let restoreSpendDefaults: () => void;
   beforeAll(async () => {
+    restoreSpendDefaults = raiseSpendDefaults();
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
     await initAllIndexes();
@@ -53,6 +56,7 @@ describe('Phase 12: Meta Connection, Publishing and Failure Recovery', () => {
   });
 
   afterAll(async () => {
+    restoreSpendDefaults?.();
     await mongoose.disconnect();
     await mongod.stop();
   });

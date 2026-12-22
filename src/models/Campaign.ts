@@ -53,6 +53,8 @@ export interface ICampaign extends Document {
   adAccountId?: string;
   autoActivate?: boolean;
   activatedAt?: Date;
+  /** Set while a restarted campaign counts against the spending limits again (see adSpendLimits) */
+  spendHold?: boolean;
   metaVideoId?: string;
   metaThumbUrl?: string;
   lastErrorStep?: string;
@@ -169,6 +171,7 @@ const campaignSchema = new Schema<ICampaign>(
     /** The owner asked for it to start by itself on the start date */
     autoActivate: { type: Boolean, default: false },
     activatedAt: Date,
+    spendHold: { type: Boolean, default: false },
     metaVideoId: String,
     metaThumbUrl: String,
     lastErrorStep: {

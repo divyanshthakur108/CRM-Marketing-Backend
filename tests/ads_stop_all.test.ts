@@ -13,6 +13,7 @@ import bcrypt from 'bcryptjs';
 import { createApp } from '../src/app.js';
 import { Organization, User, Membership, Project, Creative, Campaign, Budget, MetaConnection, AuditLog, AdsKillSwitch } from '../src/models/index.js';
 import { initAllIndexes } from '../src/models/initIndexes.js';
+import { raiseSpendDefaults } from './helpers/spendLimitDefaults.js';
 import { mockMetaAdapter } from '../src/modules/meta/adapters/mockMetaAdapter.js';
 import { adCampaignService } from '../src/modules/publishing/adCampaignService.js';
 import { adStopService } from '../src/modules/publishing/adStopService.js';
@@ -31,7 +32,9 @@ describe('S2: Stop All Ads and the emergency kill switch', () => {
   const actors: Record<string, Actor> = {};
   const ids: Record<string, string> = {};
 
+  let restoreSpendDefaults: () => void;
   beforeAll(async () => {
+    restoreSpendDefaults = raiseSpendDefaults();
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
     await initAllIndexes();
@@ -61,6 +64,7 @@ describe('S2: Stop All Ads and the emergency kill switch', () => {
   });
 
   afterAll(async () => {
+    restoreSpendDefaults?.();
     await mongoose.disconnect();
     await mongod.stop();
   });

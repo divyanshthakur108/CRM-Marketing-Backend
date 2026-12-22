@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { publishingService } from './publishingService.js';
 import { adCampaignService, Actor } from './adCampaignService.js';
 import { adStopService } from './adStopService.js';
+import { adSpendLimitService } from './adSpendLimits.js';
 import { hasPermission } from '../../config/permissions.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
@@ -84,6 +85,16 @@ export const campaignController = {
 
   async stopStatus(req: Request, res: Response) {
     return sendSuccess(res, await adStopService.status(orgOf(req)), 200);
+  },
+
+  /** This client's spending limits and how much of them is committed */
+  async spendLimits(req: Request, res: Response) {
+    return sendSuccess(res, await adSpendLimitService.status(orgOf(req)), 200);
+  },
+
+  /** Change this client's limits: the Platform Admin may raise or lower, an Owner may only lower */
+  async setSpendLimits(req: Request, res: Response) {
+    return sendSuccess(res, await adSpendLimitService.setOrganization(orgOf(req), actorOf(req), req.body), 200);
   },
 
   async sync(req: Request, res: Response) {

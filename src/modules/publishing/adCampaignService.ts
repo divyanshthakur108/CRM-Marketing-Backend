@@ -20,6 +20,7 @@ import { loadAdImage, loadAdVideo, isVideo } from './adMedia.js';
 import { adAccountService } from './adAccountService.js';
 import { Actor, assertHumanActor, assertMayAuthorizeSpend } from './adAuthority.js';
 import { assertAdsNotStopped } from './adKillSwitch.js';
+import { assertWithinSpendLimits, withSpendLock } from './adSpendLimits.js';
 
 export type { Actor } from './adAuthority.js';
 
@@ -342,12 +343,16 @@ export const adCampaignService = {
     await approvedCreative(organizationId, campaign.creativeId);
     await assertWithinBudget(campaign);
 
-    // atomic: two presses, or an edit in between, cannot both win
-    const approved = await Campaign.findOneAndUpdate(
-      { _id: campaign._id, approvalStatus: 'PENDING', revision: campaign.revision },
-      { $set: { approvalStatus: 'APPROVED', approvedBy: actor.userId, approvedAt: new Date(), autoActivate } },
-      { new: true }
-    );
+    // atomic: two presses, or an edit in between, cannot both win. The spending limits are checked and the campaign
+    // starts counting inside one turn, so two campaigns approved at the same moment cannot both use the same room.
+    const approved = await withSpendLock(async () => {
+      await assertWithinSpendLimits(campaign, 'approve');
+      return Campaign.findOneAndUpdate(
+        { _id: campaign._id, approvalStatus: 'PENDING', revision: campaign.revision },
+        { $set: { approvalStatus: 'APPROVED', approvedBy: actor.userId, approvedAt: new Date(), autoActivate } },
+        { new: true }
+      );
+    });
     if (!approved) throw new AppError(409, 'NOT_PENDING', 'This campaign is not waiting for approval');
     try {
       // again, now that it counts: two different campaigns approved at once must not both fit the same money
@@ -377,6 +382,7 @@ export const adCampaignService = {
     const campaign = await findOwn(organizationId, id);
     if (campaign.approvalStatus !== 'APPROVED') throw new AppError(409, 'NOT_APPROVED', 'The owner has not approved this campaign');
     await assertWithinBudget(campaign);
+    await withSpendLock(() => assertWithinSpendLimits(campaign, 'resume'));
     return push(campaign);
   },
 
@@ -394,6 +400,11 @@ export const adCampaignService = {
     await assertWithinBudget(campaign);
     const { accessToken, adAccountId } = await adsAccess(campaign.organizationId);
     assertSameAccount(campaign, adAccountId);
+    // the limits are checked and the campaign counts in full again inside one turn (spendHold), so restarts cannot race
+    await withSpendLock(async () => {
+      await assertWithinSpendLimits(campaign, 'activate');
+      await Campaign.updateOne({ _id: campaign._id }, { $set: { spendHold: true } });
+    });
     const adapter = getMetaAdapter();
     try {
       // the campaign goes last: until then nothing can deliver
@@ -406,6 +417,7 @@ export const adCampaignService = {
       campaign.set({ status: real.status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED', metaEffectiveStatus: real.effectiveStatus, metaCheckedAt: new Date() });
     } catch (err) {
       await adapter.setObjectStatus(accessToken, campaign.metaCampaignId, 'PAUSED').catch(() => undefined);
+      await Campaign.updateOne({ _id: campaign._id }, { $set: { spendHold: false } }).catch(() => undefined);
       if (err instanceof AppError && err.code === 'ADS_STOPPED') throw err;
       logger.error({ campaignId: id, message: messageOf(err) }, 'Activation failed');
       throw new AppError(502, 'META_STATUS_FAILED', 'Meta did not confirm the activation. Press Sync and check Ads Manager.');
@@ -433,7 +445,7 @@ export const adCampaignService = {
       }
     }
     // a paused campaign never starts again by itself
-    campaign.set({ status: 'PAUSED', autoActivate: false });
+    campaign.set({ status: 'PAUSED', autoActivate: false, spendHold: false });
     await campaign.save();
     await audit(campaign, 'AD_PAUSED', actor);
     return campaign;
