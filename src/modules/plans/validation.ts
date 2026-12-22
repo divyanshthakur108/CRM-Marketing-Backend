@@ -15,6 +15,7 @@ export const planItemTypeEnum = z.enum([
   'WHATSAPP_BROADCAST',
   'YOUTUBE_SHORTS',
   'PRINT_FLYER',
+  'OTHER_ACTIVITY',
 ]);
 
 export const planItemChannelEnum = z.enum([
@@ -24,6 +25,7 @@ export const planItemChannelEnum = z.enum([
   'LINKEDIN',
   'WHATSAPP',
   'YOUTUBE',
+  'OTHER',
 ]);
 
 export const generatePlanSchema = z.object({
@@ -34,25 +36,56 @@ export const generatePlanSchema = z.object({
   cycleName: z.string().optional(),
 });
 
-export const createPlanItemSchema = z.object({
-  planId: z.string().min(1, 'Plan ID is required'),
-  projectId: z.string().min(1, 'Project ID is required'),
-  projectName: z.string().optional(),
-  title: z.string().min(1, 'Title is required'),
-  type: planItemTypeEnum,
-  channel: planItemChannelEnum.default('BOTH'),
-  scheduledDate: z.string().min(1, 'Scheduled date is required'),
-  scheduledTime: timeOfDay.default('18:00'),
-  timezone: timeZone.default('Asia/Kolkata'),
-  isPaid: z.boolean().default(false),
-  proposedBudget: z.number().min(0).default(0),
-  topic: z.string().min(1, 'Topic is required'),
-  creativeBrief: z.string().min(1, 'Creative brief is required'),
-  copySnippet: z.string().optional().default(''),
-  previewUrl: z.string().optional().default(''),
-  targetAudience: z.string().optional().default(''),
-  ctaText: z.string().optional().default(''),
-});
+const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date (YYYY-MM-DD)');
+
+/**
+ * Adding an item by hand. The status is never part of the request: a new item always starts as a Draft that
+ * nobody has approved, and nothing here can publish, schedule a Reel to Facebook, or create an ad campaign.
+ */
+export const createPlanItemSchema = z
+  .object({
+    /** Optional: the month's plan is found (or created) from the date */
+    planId: z.string().regex(/^[a-f0-9]{24}$/i, 'Invalid plan').optional(),
+    projectId: z.string().regex(/^[a-f0-9]{24}$/i, 'Choose a project'),
+    projectName: z.string().optional(),
+    title: z.string().trim().min(1, 'Title is required').max(160),
+    type: planItemTypeEnum,
+    channel: planItemChannelEnum.optional(),
+    scheduledDate: calendarDate,
+    scheduledTime: timeOfDay.default('18:00'),
+    timezone: timeZone.default('Asia/Kolkata'),
+    isPaid: z.boolean().optional(),
+    proposedBudget: z.number().min(0).max(100_000_000).optional(),
+    /** Defaults to the title */
+    topic: z.string().trim().max(200).optional(),
+    /** The description. Defaults to the title. */
+    creativeBrief: z.string().trim().max(4000).optional(),
+    copySnippet: z.string().max(2200).optional().default(''),
+    previewUrl: z.string().max(2000).optional().default(''),
+    targetAudience: z.string().max(400).optional().default(''),
+    ctaText: z.string().max(120).optional().default(''),
+    endDate: calendarDate.optional(),
+    activityType: z.string().trim().max(80).optional(),
+  })
+  .superRefine((v, ctx) => {
+    const bad = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    if (v.endDate && v.endDate < v.scheduledDate) bad('endDate', 'The end date cannot be before the start date');
+    if (v.type === 'PAID_AD') {
+      if (v.isPaid === false) bad('isPaid', 'An advertisement is a paid item');
+      if (!v.proposedBudget || v.proposedBudget <= 0) bad('proposedBudget', 'Enter the planned daily budget for this advertisement');
+      if (v.channel && !['FACEBOOK', 'INSTAGRAM', 'BOTH'].includes(v.channel)) bad('channel', 'Advertisements run on Facebook or Instagram');
+    } else {
+      if (v.endDate) bad('endDate', 'An end date is only for advertisements');
+      if (v.isPaid) bad('isPaid', 'Only an advertisement is a paid item');
+      if (v.proposedBudget) bad('proposedBudget', 'A budget is only for advertisements');
+    }
+    if (v.type === 'OTHER_ACTIVITY') {
+      if (v.channel && v.channel !== 'OTHER') bad('channel', 'This activity is not published on a platform');
+    } else {
+      if (v.channel === 'OTHER') bad('channel', 'Choose a platform');
+      if (v.activityType) bad('activityType', 'An activity type is only for other marketing activities');
+    }
+  });
 
 export const updatePlanItemSchema = z.object({
   title: z.string().optional(),
@@ -69,6 +102,8 @@ export const updatePlanItemSchema = z.object({
   previewUrl: z.string().optional(),
   targetAudience: z.string().optional(),
   ctaText: z.string().optional(),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  activityType: z.string().trim().max(80).optional(),
   // approvalStatus and publishStatus are deliberately NOT accepted here: they change only through the
   // Approvals decision and the pause / resume / cancel actions, never by editing the item.
   version: z.number().optional(), // Optimistic locking

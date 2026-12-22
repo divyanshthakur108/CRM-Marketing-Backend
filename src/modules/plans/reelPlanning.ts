@@ -9,6 +9,7 @@ import { Approval } from '../../models/Approval.js';
 import { MetaConnection } from '../../models/index.js';
 import { AppError } from '../../utils/AppError.js';
 import { computeScheduledAt, dayFromInput, zonedDateTimeToUtc } from '../../utils/zonedTime.js';
+import { findOrCreateMonthlyPlan } from './monthlyPlan.js';
 import { reelPublishingService } from '../meta/reels/reelPublishingService.js';
 import { PlanItemReelInput, RecoverReelInput, ScheduleReelInput } from './validation.js';
 
@@ -105,8 +106,6 @@ export function assertNotLocked(item: IPlanItem, what: string) {
   }
 }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
 /** What the browser needs to show a Reel on a calendar item (no file paths, no fingerprints) */
 export interface ReelView {
   previewUrl?: string;
@@ -202,10 +201,7 @@ class PlanReelService {
     await this.currentPageId(organizationId); // fail early, before anything is created
 
     const day = dayFromInput(input.scheduledDate);
-    let plan = await Plan.findOne({ organizationId: orgId, month: day.m, year: day.y });
-    if (!plan) {
-      plan = await Plan.create({ organizationId: orgId, projectId: project._id, cycleName: `${MONTHS[day.m - 1]} ${day.y} Marketing Plan`, month: day.m, year: day.y, status: 'DRAFT', version: 1 });
-    }
+    const plan = await findOrCreateMonthlyPlan(orgId, project._id as Types.ObjectId, day);
     const title = (input.title || media.title || 'Facebook Reel').slice(0, 160);
     const item = await PlanItem.create({
       organizationId: orgId,

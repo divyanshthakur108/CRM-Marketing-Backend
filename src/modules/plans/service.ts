@@ -30,6 +30,7 @@ import {
   withdrawApprovalIfChanged,
   withReelViews,
 } from './reelPlanning.js';
+import { findOrCreateMonthlyPlan } from './monthlyPlan.js';
 import { rollingScheduler } from '../../scheduler/rollingScheduler.js';
 import { jobQueue } from '../../queue/jobQueue.js';
 
@@ -310,50 +311,60 @@ export class PlanService {
   /**
    * Creates a single new plan item.
    */
-  async createPlanItem(organizationId: Types.ObjectId | string, data: CreatePlanItemInput) {
+  /**
+   * Adds an item by hand. It always starts as a Draft that nobody has approved and is not scheduled for sending:
+   * it can only be sent after it is approved, and a Reel, an Ad campaign or a Facebook post still needs its own
+   * approved path. Nothing here calls Meta, creates a campaign or publishes.
+   */
+  async createPlanItem(organizationId: Types.ObjectId | string, data: CreatePlanItemInput, createdBy?: string) {
     const orgId = this.toObjectId(organizationId);
-    const planId = this.toObjectId(data.planId);
-    const projectId = this.toObjectId(data.projectId);
+    const project = await Project.findOne({ _id: this.toObjectId(data.projectId), organizationId: orgId });
+    if (!project) throw AppError.notFound('Project not found');
 
-    const plan = await Plan.findOne({ _id: planId, organizationId: orgId });
-    if (!plan) throw AppError.notFound('Plan not found');
-
-    let projectName = data.projectName;
-    if (!projectName) {
-      const proj = await Project.findOne({ _id: projectId, organizationId: orgId });
-      if (proj) projectName = proj.name;
+    const day = dayFromInput(data.scheduledDate);
+    let plan: IPlan | null;
+    if (data.planId) {
+      plan = await Plan.findOne({ _id: this.toObjectId(data.planId), organizationId: orgId });
+      if (!plan) throw AppError.notFound('Plan not found');
+    } else {
+      plan = await findOrCreateMonthlyPlan(orgId, project._id as Types.ObjectId, day);
     }
 
-    const scheduledDate = new Date(data.scheduledDate);
-    const scheduledAt = zonedDateTimeToUtc(dayFromInput(data.scheduledDate), data.scheduledTime || '18:00', data.timezone || 'Asia/Kolkata');
+    const isAd = data.type === 'PAID_AD';
+    const isOther = data.type === 'OTHER_ACTIVITY';
+    const scheduledAt = zonedDateTimeToUtc(day, data.scheduledTime, data.timezone);
 
     const item = new PlanItem({
       organizationId: orgId,
-      planId,
-      projectId,
-      projectName: projectName || 'Project',
+      planId: plan._id,
+      projectId: project._id,
+      projectName: project.name,
       title: data.title,
       type: data.type,
-      channel: data.channel || 'BOTH',
-      scheduledDate,
-      scheduledTime: data.scheduledTime || '18:00',
+      channel: isOther ? 'OTHER' : data.channel || (isAd ? 'FACEBOOK' : 'BOTH'),
+      scheduledDate: new Date(Date.UTC(day.y, day.m - 1, day.d)),
+      scheduledTime: data.scheduledTime,
       scheduledAt,
-      timezone: data.timezone || 'Asia/Kolkata',
+      timezone: data.timezone,
       version: 1,
-      isPaid: data.isPaid || false,
-      proposedBudget: data.proposedBudget || 0,
-      topic: data.topic,
-      creativeBrief: data.creativeBrief,
+      isPaid: isAd,
+      proposedBudget: isAd ? data.proposedBudget : 0,
+      topic: data.topic || data.title,
+      creativeBrief: data.creativeBrief || data.title,
       copySnippet: data.copySnippet || '',
       previewUrl: data.previewUrl || '',
       targetAudience: data.targetAudience || '',
       ctaText: data.ctaText || '',
+      endDate: isAd ? data.endDate : undefined,
+      activityType: isOther ? data.activityType : undefined,
+      manual: true,
+      createdBy: createdBy && Types.ObjectId.isValid(createdBy) ? new Types.ObjectId(createdBy) : undefined,
       approvalStatus: 'DRAFT',
-      publishStatus: 'SCHEDULED',
+      publishStatus: 'UNSCHEDULED',
     });
 
     await item.save();
-    await Plan.updateOne({ _id: planId }, { $inc: { itemsCount: 1 } });
+    await Plan.updateOne({ _id: plan._id }, { $inc: { itemsCount: 1 } });
 
     return item;
   }
@@ -389,6 +400,13 @@ export class PlanService {
     if (data.ctaText !== undefined) item.ctaText = data.ctaText;
     if (data.isPaid !== undefined) item.isPaid = data.isPaid;
     if (data.proposedBudget !== undefined) item.proposedBudget = data.proposedBudget;
+    if (data.activityType !== undefined) item.activityType = data.activityType || undefined;
+    if (data.endDate !== undefined) {
+      const startDay = data.scheduledDate ? data.scheduledDate.slice(0, 10) : item.scheduledDate.toISOString().slice(0, 10);
+      if (item.type !== 'PAID_AD') throw new AppError(422, 'END_DATE_NOT_ALLOWED', 'An end date is only for advertisements.');
+      if (data.endDate < startDay) throw new AppError(422, 'END_BEFORE_START', 'The end date cannot be before the start date.');
+      item.endDate = data.endDate;
+    }
     // Server-side callers only (pause / resume / cancel). A request body can never reach these two lines.
     if (data.approvalStatus !== undefined) item.approvalStatus = data.approvalStatus as ApprovalStatus;
     if (data.publishStatus !== undefined) {

@@ -10,7 +10,9 @@ export type PlanItemType =
   | 'LINKEDIN_POST'
   | 'WHATSAPP_BROADCAST'
   | 'YOUTUBE_SHORTS'
-  | 'PRINT_FLYER';
+  | 'PRINT_FLYER'
+  /** A marketing activity that is not a post or an ad (site visit, event, print run...). Never published anywhere. */
+  | 'OTHER_ACTIVITY';
 
 export type PlanItemChannel =
   | 'INSTAGRAM'
@@ -18,7 +20,8 @@ export type PlanItemChannel =
   | 'BOTH'
   | 'LINKEDIN'
   | 'WHATSAPP'
-  | 'YOUTUBE';
+  | 'YOUTUBE'
+  | 'OTHER';
 
 export type ApprovalStatus =
   | 'DRAFT'
@@ -121,6 +124,13 @@ export interface IPlanItem extends Document {
   previewUrl?: string;
   targetAudience?: string;
   ctaText?: string;
+  /** Last day of a planned ad run (YYYY-MM-DD, in the item's time zone). Planning only: it creates no campaign. */
+  endDate?: string;
+  /** What kind of OTHER_ACTIVITY this is, in the person's own words */
+  activityType?: string;
+  /** Added by a person on the calendar (not drafted by the plan generator) */
+  manual?: boolean;
+  createdBy?: Types.ObjectId;
   approvalStatus: ApprovalStatus;
   publishStatus: PublishStatus;
   creativeId?: Types.ObjectId;
@@ -172,12 +182,13 @@ const planItemSchema = new Schema<IPlanItem>(
         'WHATSAPP_BROADCAST',
         'YOUTUBE_SHORTS',
         'PRINT_FLYER',
+        'OTHER_ACTIVITY',
       ],
       required: true,
     },
     channel: {
       type: String,
-      enum: ['INSTAGRAM', 'FACEBOOK', 'BOTH', 'LINKEDIN', 'WHATSAPP', 'YOUTUBE'],
+      enum: ['INSTAGRAM', 'FACEBOOK', 'BOTH', 'LINKEDIN', 'WHATSAPP', 'YOUTUBE', 'OTHER'],
       default: 'BOTH',
     },
     scheduledDate: {
@@ -233,6 +244,10 @@ const planItemSchema = new Schema<IPlanItem>(
       type: String,
       default: '',
     },
+    endDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    activityType: { type: String, maxlength: 80 },
+    manual: { type: Boolean, default: undefined },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvalStatus: {
       type: String,
       enum: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED', 'CHANGES_REQUESTED'],

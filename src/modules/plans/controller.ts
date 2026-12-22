@@ -144,7 +144,7 @@ export class PlanController {
     if (!orgId) throw AppError.unauthorized('Organization context required');
 
     const validated = createPlanItemSchema.parse(req.body);
-    const item = await planService.createPlanItem(orgId, validated);
+    const item = await planService.createPlanItem(orgId, validated, req.user?.userId);
 
     res.status(201).json({
       success: true,
