@@ -25,6 +25,16 @@ adsRouter.post(
     sendSuccess(res, await adAccountService.callback(org(req), req.user!.userId, req.body?.code, req.body?.state))
   )
 );
+adsRouter.get(
+  '/accounts',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.discover(org(req))))
+);
+adsRouter.post(
+  '/check',
+  authorize('social:connect'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.check(org(req))))
+);
 adsRouter.post(
   '/select-account',
   authorize('social:connect'),

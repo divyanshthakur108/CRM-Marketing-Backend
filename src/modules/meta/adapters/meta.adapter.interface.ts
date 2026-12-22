@@ -96,6 +96,31 @@ export interface IMetaAdAccount {
   currency: string;
 }
 
+/** An ad account Meta lists for the logged-in person (read-only; says nothing about whether RealCRM may use it) */
+export interface IMetaDiscoveredAdAccount {
+  id: string;
+  name: string;
+  currency: string;
+  accountStatus?: number;
+  accountStatusLabel: string;
+}
+
+/** What Meta says about an ads access token (its debug_token answer) */
+export interface IMetaAdsTokenInfo {
+  isValid: boolean;
+  /** Undefined when Meta reports no expiry date */
+  expiresAt?: Date;
+  /** When Meta stops letting the app read this person's data unless they log in again */
+  dataAccessExpiresAt?: Date;
+  scopes: string[];
+}
+
+/** Allowed ad accounts split into those Meta gave access to and those it refused (with Meta's own reason) */
+export interface IMetaAdAccountLookup {
+  found: IMetaAdAccount[];
+  refused: Array<{ id: string; code?: number; message: string }>;
+}
+
 export interface IMetaInsights {
   spend: number;
   impressions: number;
@@ -137,9 +162,16 @@ export interface IMetaAdapter {
   createCampaign(params: IMetaCampaignParams): Promise<{ campaignId: string }>;
   createAdSet(params: IMetaAdSetParams): Promise<{ adSetId: string }>;
   getAdsAuthorizationUrl(state: string, redirectUri: string): Promise<string>;
-  exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string }>;
+  /** `longLived` is true when Meta accepted the long-lived exchange (about 60 days instead of about 2 hours) */
+  exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string; longLived?: boolean }>;
+  /** Asks Meta (debug_token) what this ads token is and what it may do. Throws MetaAdsError when Meta answers with an error. */
+  inspectAdsToken(accessToken: string): Promise<IMetaAdsTokenInfo>;
   /** `allowed` lists the only ad accounts this server may use */
   listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]>;
+  /** Every ad account Meta lists for this person (GET /me/adaccounts). Read-only. Throws MetaAdsError on a Meta error. */
+  discoverAdAccounts(accessToken: string): Promise<IMetaDiscoveredAdAccount[]>;
+  /** Like listAdAccounts, but says why Meta refused an account instead of leaving it out silently */
+  lookupAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccountLookup>;
   uploadAdImage(params: IMetaAdImageParams): Promise<{ imageHash: string; url: string }>;
   uploadAdVideo(params: IMetaAdImageParams): Promise<{ videoId: string }>;
   getInsights(accessToken: string, objectId: string): Promise<IMetaInsights>;

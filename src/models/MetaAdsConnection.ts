@@ -13,6 +13,18 @@ export interface IMetaAdsConnection extends Document {
   connectedBy?: Types.ObjectId;
   /** App-scoped Facebook user ID of the person who logged in (ID only), so a deletion request can find this connection */
   facebookUserId?: string;
+  /** From Meta's own check of the token (debug_token) at connect time and at every "Check connection" */
+  grantedScopes: string[];
+  missingScopes: string[];
+  /** When Meta stops letting the app read this person's data unless they log in again */
+  dataAccessExpiresAt?: Date;
+  /** Meta accepted the long-lived exchange (about 60 days) */
+  longLived?: boolean;
+  /** Meta rejected the token, or a permission ads need is gone: the person must connect again */
+  reconnectRequired?: boolean;
+  checkedAt?: Date;
+  /** The last problem Meta reported, with its own error code */
+  lastError?: { code?: number; message: string; at: Date };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +41,13 @@ const schema = new Schema<IMetaAdsConnection>(
     tokenExpiresAt: Date,
     connectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     facebookUserId: { type: String, index: true, sparse: true },
+    grantedScopes: { type: [String], default: [] },
+    missingScopes: { type: [String], default: [] },
+    dataAccessExpiresAt: Date,
+    longLived: Boolean,
+    reconnectRequired: { type: Boolean, default: false },
+    checkedAt: Date,
+    lastError: { type: new Schema({ code: Number, message: String, at: Date }, { _id: false }), required: false },
   },
   { timestamps: true }
 );

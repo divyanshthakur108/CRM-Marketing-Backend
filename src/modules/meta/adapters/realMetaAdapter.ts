@@ -12,6 +12,9 @@ import {
   IMetaAdImageParams,
   IMetaObjectStatus,
   IMetaAdAccount,
+  IMetaAdsTokenInfo,
+  IMetaAdAccountLookup,
+  IMetaDiscoveredAdAccount,
   IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
@@ -20,6 +23,8 @@ import { logger } from '../../../config/logger.js';
 import { assertOrganicPublishAllowed } from '../organicGate.js';
 import { assertPublicMediaLink } from '../feed/localLink.js';
 import { MetaPhotoError } from '../feed/feedErrors.js';
+import { MetaAdsError } from './metaAdsError.js';
+import { adAccountStatusLabel } from '../adAccountStatus.js';
 
 interface MetaApiError {
   message?: string;
@@ -331,7 +336,7 @@ export class RealMetaAdapter implements IMetaAdapter {
       body: form.toString(),
     });
     const data = (await res.json()) as T & { error?: MetaApiError };
-    if (!res.ok || data.error) throw new Error(data.error?.message || `Meta rejected the request (${res.status})`);
+    if (!res.ok || data.error) throw new MetaAdsError(data.error?.message || `Meta rejected the request (${res.status})`, data.error?.code, data.error?.error_subcode);
     return data;
   }
 
@@ -340,7 +345,7 @@ export class RealMetaAdapter implements IMetaAdapter {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     const data = (await res.json()) as T & { error?: MetaApiError };
-    if (!res.ok || data.error) throw new Error(data.error?.message || `Meta rejected the request (${res.status})`);
+    if (!res.ok || data.error) throw new MetaAdsError(data.error?.message || `Meta rejected the request (${res.status})`, data.error?.code, data.error?.error_subcode);
     return data;
   }
 
@@ -401,7 +406,7 @@ export class RealMetaAdapter implements IMetaAdapter {
     return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?${query.toString()}`;
   }
 
-  async exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string }> {
+  async exchangeAdsCode(code: string, redirectUri: string): Promise<{ accessToken: string; expiresAt?: Date; facebookUserId?: string; longLived?: boolean }> {
     const appId = process.env.META_APP_ID;
     const appSecret = process.env.META_APP_SECRET;
     if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be configured');
@@ -411,11 +416,61 @@ export class RealMetaAdapter implements IMetaAdapter {
       body: new URLSearchParams({ client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }).toString(),
     });
     const data = (await res.json()) as { access_token?: string; expires_in?: number; error?: MetaApiError };
-    if (!res.ok || data.error || !data.access_token) throw new Error(data.error?.message || 'Meta ads login failed');
+    if (!res.ok || data.error || !data.access_token) {
+      throw new MetaAdsError(data.error?.message || 'Meta ads login failed', data.error?.code, data.error?.error_subcode);
+    }
+    let accessToken = data.access_token;
+    let expiresIn = data.expires_in;
+    let longLived = false;
+    // Long-lived exchange (Meta: grant_type=fb_exchange_token), so the connection lasts about 60 days instead of about 2 hours.
+    // A refusal is not fatal (a system-user token cannot be exchanged): the original token is kept and `longLived` says so.
+    try {
+      const longRes = await fetch(`${this.baseUrl}/oauth/access_token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'fb_exchange_token', client_id: appId, client_secret: appSecret, fb_exchange_token: accessToken }).toString(),
+      });
+      const longData = (await longRes.json()) as MetaOAuthTokenResponse & { error?: MetaApiError };
+      if (longRes.ok && !longData.error && longData.access_token) {
+        accessToken = longData.access_token;
+        expiresIn = longData.expires_in;
+        longLived = true;
+      } else {
+        logger.warn({ code: longData.error?.code, subcode: longData.error?.error_subcode }, 'Ads long-lived token exchange was not accepted; using the original token');
+      }
+    } catch (err) {
+      logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Ads long-lived token exchange failed; using the original token');
+    }
     return {
-      accessToken: data.access_token,
-      expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : undefined,
-      facebookUserId: await this.fetchUserId(data.access_token),
+      accessToken,
+      expiresAt: expiresIn ? new Date(Date.now() + expiresIn * 1000) : undefined,
+      facebookUserId: await this.fetchUserId(accessToken),
+      longLived,
+    };
+  }
+
+  /** Meta's own answer about the ads token (debug_token). The app secret goes in a header, never in the address. */
+  async inspectAdsToken(accessToken: string): Promise<IMetaAdsTokenInfo> {
+    const appId = process.env.META_APP_ID;
+    const appSecret = process.env.META_APP_SECRET;
+    if (!appId || !appSecret) throw new Error('Meta App ID and App Secret must be configured to check a token.');
+    const res = await fetch(`${this.baseUrl.replace(/\/v[\d.]+$/, '')}/debug_token?${new URLSearchParams({ input_token: accessToken }).toString()}`, {
+      headers: { Authorization: `Bearer ${appId}|${appSecret}` },
+    });
+    const body = (await res.json()) as {
+      data?: { is_valid?: boolean; expires_at?: number; data_access_expires_at?: number; scopes?: string[]; error?: MetaApiError };
+      error?: MetaApiError;
+    };
+    if (body.error || !body.data) {
+      throw new MetaAdsError(body.error?.message || `Meta could not check the token (${res.status})`, body.error?.code, body.error?.error_subcode);
+    }
+    const seconds = (n: unknown) => (typeof n === 'number' && n > 0 ? new Date(n * 1000) : undefined);
+    return {
+      isValid: Boolean(body.data.is_valid),
+      // Meta's reference does not say what 0 means; it is treated as "no date reported"
+      expiresAt: seconds(body.data.expires_at),
+      dataAccessExpiresAt: seconds(body.data.data_access_expires_at),
+      scopes: body.data.scopes ?? [],
     };
   }
 
@@ -431,6 +486,49 @@ export class RealMetaAdapter implements IMetaAdapter {
       }
     }
     return found;
+  }
+
+  /** GET /me/adaccounts: a read-only list of every ad account this person can reach. Follows Meta's paging, up to 500 accounts. */
+  async discoverAdAccounts(accessToken: string): Promise<IMetaDiscoveredAdAccount[]> {
+    type Page = {
+      data?: Array<{ id?: string; account_id?: string; name?: string; currency?: string; account_status?: number }>;
+      paging?: { cursors?: { after?: string }; next?: string };
+    };
+    const out: IMetaDiscoveredAdAccount[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 5; page += 1) {
+      const body = await this.adsGet<Page>('me/adaccounts', accessToken, {
+        fields: 'name,currency,account_status,account_id',
+        limit: '100',
+        ...(after ? { after } : {}),
+      });
+      for (const a of body.data ?? []) {
+        const id = a.id || (a.account_id ? `act_${a.account_id}` : '');
+        if (!id) continue;
+        out.push({ id, name: a.name || id, currency: a.currency || '', accountStatus: a.account_status, accountStatusLabel: adAccountStatusLabel(a.account_status) });
+      }
+      after = body.paging?.next ? body.paging.cursors?.after : undefined;
+      if (!after) break;
+    }
+    return out;
+  }
+
+  /**
+   * Asks for each allowed account by its id and keeps Meta's reason for any it refuses (its message and code).
+   * Only an answer from Meta counts as a refusal; a network failure is thrown, not mistaken for "no access".
+   */
+  async lookupAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccountLookup> {
+    const result: IMetaAdAccountLookup = { found: [], refused: [] };
+    for (const id of allowed) {
+      try {
+        const data = await this.adsGet<{ name?: string; currency?: string }>(id, accessToken, { fields: 'name,currency' });
+        result.found.push({ id, name: data.name || id, currency: data.currency || 'INR' });
+      } catch (err) {
+        if (!(err instanceof MetaAdsError)) throw err;
+        result.refused.push({ id, code: err.metaCode, message: err.message });
+      }
+    }
+    return result;
   }
 
   async uploadAdVideo(params: IMetaAdImageParams): Promise<{ videoId: string }> {
