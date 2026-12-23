@@ -25,7 +25,10 @@ import {
   hasReel,
   isReelApproved,
   assertNotLocked,
+  assertEditAllowed,
+  assertReelNotDoubleBooked,
   supersedePendingApprovals,
+  dropReelApproval,
   reelContentHash,
   withdrawApprovalIfChanged,
   withReelViews,
@@ -389,6 +392,8 @@ export class PlanService {
       );
     }
 
+    assertEditAllowed(item, data);
+
     if (data.title !== undefined) item.title = data.title;
     if (data.type !== undefined) item.type = data.type as PlanItemType;
     if (data.channel !== undefined) item.channel = data.channel as PlanItemChannel;
@@ -398,6 +403,12 @@ export class PlanService {
     if (data.previewUrl !== undefined) item.previewUrl = data.previewUrl;
     if (data.targetAudience !== undefined) item.targetAudience = data.targetAudience;
     if (data.ctaText !== undefined) item.ctaText = data.ctaText;
+    // planning notes: an empty text (or empty number) clears the note
+    for (const f of ['companyName', 'campaignName', 'headline'] as const) {
+      if (data[f] !== undefined) item[f] = data[f] || undefined;
+    }
+    if (data.budget !== undefined) item.budget = data.budget ?? undefined;
+    if (data.durationDays !== undefined) item.durationDays = data.durationDays ?? undefined;
     if (data.isPaid !== undefined) item.isPaid = data.isPaid;
     if (data.proposedBudget !== undefined) item.proposedBudget = data.proposedBudget;
     if (data.activityType !== undefined) item.activityType = data.activityType || undefined;
@@ -421,6 +432,9 @@ export class PlanService {
       item.publishStatus = data.publishStatus as PublishStatus;
     }
 
+    // a cancelled Reel is no longer waiting for approval
+    if (data.publishStatus === 'CANCELLED' && hasReel(item) && item.approvalStatus === 'PENDING_APPROVAL') dropReelApproval(item);
+
     const hashBefore = reelContentHash(item);
     if (data.scheduledDate || data.scheduledTime || data.timezone) {
       assertNotLocked(item, 'publishing time');
@@ -430,6 +444,7 @@ export class PlanService {
 
       const day = data.scheduledDate ? dayFromInput(data.scheduledDate) : dayFromInput(item.scheduledDate.toISOString());
       item.scheduledAt = zonedDateTimeToUtc(day, item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
+      if (hasReel(item) && item.reel?.pageId) await assertReelNotDoubleBooked(orgId, { pageId: item.reel.pageId, scheduledAt: item.scheduledAt, exceptItemId: item._id });
     }
 
     // Changing the time withdraws the Reel's approval, granted or still waiting
@@ -439,6 +454,11 @@ export class PlanService {
 
     item.version += 1;
     await item.save();
+
+    // A cancelled item must not stay in an approver's queue
+    if (data.publishStatus === 'CANCELLED') {
+      await supersedePendingApprovals(orgId, item._id, 'This item was cancelled, so it no longer needs approval.');
+    }
 
     // If cancelled or paused, cancel any pending rendering jobs
     if (item.publishStatus === 'CANCELLED' || item.publishStatus === 'PAUSED') {
@@ -493,6 +513,7 @@ export class PlanService {
     if (data.timezone) item.timezone = data.timezone;
 
     item.scheduledAt = zonedDateTimeToUtc(dayFromInput(data.scheduledDate), item.scheduledTime || '18:00', item.timezone || 'Asia/Kolkata');
+    if (hasReel(item) && item.reel?.pageId) await assertReelNotDoubleBooked(orgId, { pageId: item.reel.pageId, scheduledAt: item.scheduledAt, exceptItemId: item._id });
 
     // A moved Reel loses its approval; it is scheduled again only after a fresh approval
     if (withdrawApprovalIfChanged(item, hashBefore)) {

@@ -87,7 +87,21 @@ export const createPlanItemSchema = z
     }
   });
 
+/**
+ * Planning notes typed on the Calendar (company, campaign, budget, duration and the headline). They are saved on the
+ * item only: not sent to Meta, not spent, and not part of what an approver signs off. An empty text clears the note.
+ * The other two post-copy fields reuse what the item already had: Primary Text = `copySnippet`, Description = `creativeBrief`.
+ */
+const planningNotes = {
+  companyName: z.string().trim().max(120, 'Company name can be at most 120 characters').optional(),
+  campaignName: z.string().trim().max(120, 'Campaign name can be at most 120 characters').optional(),
+  budget: z.number({ error: 'Enter the budget as a number' }).min(0, 'Budget cannot be negative').max(100_000_000, 'Budget is too large').nullable().optional(),
+  durationDays: z.number({ error: 'Enter the duration as a number of days' }).int('Duration must be a whole number of days').min(1, 'Duration must be at least 1 day').max(365, 'Duration can be at most 365 days').nullable().optional(),
+  headline: z.string().trim().max(120, 'Headline can be at most 120 characters').optional(),
+};
+
 export const updatePlanItemSchema = z.object({
+  ...planningNotes,
   title: z.string().optional(),
   type: planItemTypeEnum.optional(),
   channel: planItemChannelEnum.optional(),
@@ -123,6 +137,25 @@ export const planItemReelSchema = z.object({
 });
 export type PlanItemReelInput = z.infer<typeof planItemReelSchema>;
 
+export const publishingTypeSchema = z.enum(['ORGANIC', 'PAID_AD', 'ORGANIC_AND_PAID']);
+/** Only ids are accepted here; everything else about the ad is read back from Meta when saving */
+export const adMappingInputSchema = z
+  .object({
+    campaignId: z.string().regex(/^\d{5,25}$/, 'Choose a campaign'),
+    adSetId: z.string().regex(/^\d{5,25}$/, 'Choose an ad set'),
+    adId: z.string().regex(/^\d{5,25}$/, 'Choose an ad'),
+  })
+  .strict();
+export type AdMappingInput = z.infer<typeof adMappingInputSchema>;
+
+export const setAdMappingSchema = z
+  .object({ publishingType: publishingTypeSchema, adMapping: adMappingInputSchema.optional() })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.publishingType !== 'ORGANIC' && !v.adMapping) ctx.addIssue({ code: 'custom', path: ['adMapping'], message: 'Choose the campaign, ad set and ad for a paid ad' });
+    if (v.publishingType === 'ORGANIC' && v.adMapping) ctx.addIssue({ code: 'custom', path: ['adMapping'], message: 'An organic-only Reel has no ad link' });
+  });
+
 /** "Schedule to Facebook" from Creative Lab / Video Studio: an existing generated video becomes a calendar item */
 export const scheduleReelSchema = planItemReelSchema.extend({
   projectId: z.string().length(24, 'Choose a project'),
@@ -130,6 +163,24 @@ export const scheduleReelSchema = planItemReelSchema.extend({
   scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date'),
   scheduledTime: timeOfDay.default('18:00'),
   timezone: timeZone.default('Asia/Kolkata'),
+  // planning notes: saved on the item, not sent to Meta and not part of what an approver signs off
+  ctaText: z.string().trim().max(60, 'Call to action can be at most 60 characters').optional(),
+  landingUrl: z
+    .string()
+    .trim()
+    .max(500, 'Link is too long')
+    .refine((u) => u === '' || /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(u), 'Enter a full link starting with http:// or https://')
+    .optional(),
+  assignedAgentId: z.string().length(24, 'Choose a team member from the list').optional(),
+  ...planningNotes,
+  /** Primary Text (the item's existing `copySnippet`) and Description (its existing `creativeBrief`) */
+  copySnippet: z.string().trim().max(2200, 'Primary text can be at most 2,200 characters').optional(),
+  creativeBrief: z.string().trim().max(4000, 'Description can be at most 4,000 characters').optional(),
+  publishingType: publishingTypeSchema.optional(),
+  adMapping: adMappingInputSchema.optional(),
+}).superRefine((v, ctx) => {
+  if (v.publishingType && v.publishingType !== 'ORGANIC' && !v.adMapping) ctx.addIssue({ code: 'custom', path: ['adMapping'], message: 'Choose the campaign, ad set and ad for a paid ad' });
+  if ((!v.publishingType || v.publishingType === 'ORGANIC') && v.adMapping) ctx.addIssue({ code: 'custom', path: ['adMapping'], message: 'An organic-only Reel has no ad link' });
 });
 export type ScheduleReelInput = z.infer<typeof scheduleReelSchema>;
 

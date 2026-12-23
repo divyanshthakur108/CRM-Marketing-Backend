@@ -6,12 +6,13 @@ import { Project } from '../../models/Project.js';
 import { Organization } from '../../models/Organization.js';
 import { ReelPublication, IReelPublication } from '../../models/ReelPublication.js';
 import { Approval } from '../../models/Approval.js';
-import { MetaConnection } from '../../models/index.js';
+import { MetaConnection, Membership, User } from '../../models/index.js';
 import { AppError } from '../../utils/AppError.js';
 import { computeScheduledAt, dayFromInput, zonedDateTimeToUtc } from '../../utils/zonedTime.js';
 import { findOrCreateMonthlyPlan } from './monthlyPlan.js';
 import { reelPublishingService } from '../meta/reels/reelPublishingService.js';
-import { PlanItemReelInput, RecoverReelInput, ScheduleReelInput } from './validation.js';
+import { AdMappingInput, PlanItemReelInput, RecoverReelInput, ScheduleReelInput } from './validation.js';
+import { adBrowseService } from '../publishing/adBrowseService.js';
 
 /** Loads a calendar item together with the fields that are hidden from normal queries */
 export const REEL_SELECT = '+reel.mediaKey +reel.approvedHash';
@@ -101,8 +102,57 @@ export async function supersedePendingApprovals(organizationId: Types.ObjectId, 
 }
 
 export function assertNotLocked(item: IPlanItem, what: string) {
-  if (hasReel(item) && LOCKED.includes(item.publishStatus)) {
+  if (!LOCKED.includes(item.publishStatus)) return;
+  if (hasReel(item)) {
     throw new AppError(409, 'REEL_LOCKED', `This Reel is already ${item.publishStatus === 'PUBLISHING' ? 'being sent to' : 'published on'} Facebook, so its ${what} cannot be changed.`);
+  }
+  throw new AppError(409, 'ITEM_LOCKED', `This item is already ${item.publishStatus === 'PUBLISHING' ? 'being published' : 'published'}, so its ${what} cannot be changed. Duplicate it to make a new version.`);
+}
+
+/**
+ * A video can be sent to a Page only once (the publishing layer refuses a second send), and two Reels should not
+ * leave for the same Page in the same minute. Both are refused when planning, not at publishing time.
+ * Cancelled items do not count.
+ */
+export async function assertReelNotDoubleBooked(
+  organizationId: Types.ObjectId,
+  check: { mediaId?: Types.ObjectId | string; pageId: string; scheduledAt?: Date; exceptItemId?: Types.ObjectId | string }
+) {
+  const base: Record<string, unknown> = { organizationId, publishStatus: { $ne: 'CANCELLED' }, 'reel.pageId': check.pageId };
+  if (check.exceptItemId) base._id = { $ne: check.exceptItemId };
+  if (check.mediaId) {
+    const same = await PlanItem.findOne({ ...base, 'reel.mediaId': check.mediaId }).select('title scheduledDate scheduledTime');
+    if (same) {
+      const day = same.scheduledDate ? same.scheduledDate.toISOString().slice(0, 10) : '';
+      throw new AppError(409, 'REEL_ALREADY_PLANNED', `This video is already planned as "${same.title}"${day ? ` on ${day} at ${same.scheduledTime}` : ''}. A video can be sent to a Page only once. Cancel that item first, or choose another video.`);
+    }
+  }
+  if (check.scheduledAt) {
+    const start = new Date(Math.floor(check.scheduledAt.getTime() / 60_000) * 60_000);
+    const clash = await PlanItem.findOne({ ...base, 'reel.mediaId': { $exists: true }, scheduledAt: { $gte: start, $lt: new Date(start.getTime() + 60_000) } }).select('title');
+    if (clash) throw new AppError(409, 'REEL_SLOT_TAKEN', `Another Reel ("${clash.title}") is already planned for this Page at the same time. Choose a different time.`);
+  }
+}
+
+const CONTENT_FIELDS = ['title', 'type', 'channel', 'topic', 'creativeBrief', 'copySnippet', 'previewUrl', 'targetAudience', 'ctaText', 'isPaid', 'proposedBudget', 'activityType', 'endDate', 'companyName', 'campaignName', 'budget', 'durationDays', 'headline'] as const;
+/** Fields of an edit request that change what the item says or costs (not its schedule or status) */
+export const touchesContent = (data: object) => CONTENT_FIELDS.some((f) => (data as Record<string, unknown>)[f] !== undefined);
+
+/**
+ * What an edit may not do to an item in its current state. Published content stays as it was published, an item
+ * being sent cannot be changed or stopped, and a cancelled item is not edited (duplicate it instead).
+ */
+export function assertEditAllowed(item: IPlanItem, data: { publishStatus?: string } & object) {
+  const state = item.publishStatus;
+  if (touchesContent(data) && ['PUBLISHING', 'PUBLISHED'].includes(state)) {
+    throw new AppError(409, 'PUBLISHED_IMMUTABLE', state === 'PUBLISHED' ? 'Published content cannot be edited. Duplicate it to make a new version.' : 'This item is being published right now, so it cannot be edited.');
+  }
+  if (touchesContent(data) && state === 'CANCELLED') {
+    throw new AppError(409, 'ITEM_CANCELLED', 'A cancelled item cannot be edited. Duplicate it to make a new version.');
+  }
+  if (data.publishStatus && data.publishStatus !== state) {
+    if (state === 'PUBLISHED') throw new AppError(409, 'ALREADY_PUBLISHED', 'This item is already published, so its schedule cannot be paused or cancelled. A published post can only be removed on the platform itself.');
+    if (state === 'PUBLISHING' && ['PAUSED', 'CANCELLED'].includes(data.publishStatus)) throw new AppError(409, 'REEL_IN_PROGRESS', 'This item is being published right now, so it cannot be paused or cancelled.');
   }
 }
 
@@ -140,6 +190,20 @@ export async function withReelViews<T extends IPlanItem>(organizationId: Types.O
   });
 }
 
+/** Runs jobs for the same key one after another (in this server process) */
+const orgLocks = new Map<string, Promise<unknown>>();
+async function withOrgLock<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const previous = orgLocks.get(key) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(job);
+  const tail = run.catch(() => undefined);
+  orgLocks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (orgLocks.get(key) === tail) orgLocks.delete(key);
+  }
+}
+
 class PlanReelService {
   private async load(organizationId: string, itemId: string): Promise<IPlanItem> {
     if (!Types.ObjectId.isValid(itemId)) throw AppError.notFound('Plan item not found');
@@ -165,6 +229,7 @@ class PlanReelService {
 
     const media = await reelPublishingService.resolveOwnedMedia(organizationId, input.mediaId);
     const pageId = await this.currentPageId(organizationId);
+    if (String(item.reel?.mediaId || '') !== String(media.mediaId)) await assertReelNotDoubleBooked(item.organizationId, { mediaId: media.mediaId, pageId, exceptItemId: item._id });
     const tags = input.hashtags.map((t) => t.replace(/^#+/, '').replace(/\s+/g, '')).filter(Boolean);
 
     const before = reelContentHash(item);
@@ -192,13 +257,72 @@ class PlanReelService {
     return PlanItem.findById(item._id);
   }
 
+  /**
+   * Checks with Meta that the ad really sits inside the ad set and campaign of the connected account,
+   * and returns what to store. Read-only: nothing is created, changed, activated or spent.
+   */
+  private async verifiedAdMapping(organizationId: string, input: AdMappingInput, userId?: string) {
+    const { account, campaign, adSet, ad } = await adBrowseService.verifyChain(organizationId, input);
+    return {
+      adAccountId: account.id,
+      campaignId: campaign.id,
+      adSetId: adSet.id,
+      adId: ad.id,
+      objective: campaign.objective,
+      snapshot: { account, campaign, adSet, ad, fetchedAt: new Date().toISOString() } as Record<string, unknown>,
+      linkedAt: new Date(),
+      ...(userId && Types.ObjectId.isValid(userId) ? { linkedBy: new Types.ObjectId(userId) } : {}),
+    };
+  }
+
+  /** Change how an item is delivered and which existing ad it is linked to. A link only: no ad is created or switched on. */
+  async setAdMapping(organizationId: string, itemId: string, input: { publishingType: 'ORGANIC' | 'PAID_AD' | 'ORGANIC_AND_PAID'; adMapping?: AdMappingInput }, userId?: string) {
+    const item = await this.load(organizationId, itemId);
+    if (!hasReel(item)) throw new AppError(422, 'NOT_A_REEL', 'Only Reel items can be linked to an ad here.');
+    if (item.publishStatus === 'CANCELLED') throw new AppError(409, 'ITEM_CANCELLED', 'This item was cancelled.');
+    if (input.publishingType === 'ORGANIC') {
+      item.publishingType = 'ORGANIC';
+      item.adMapping = undefined;
+    } else {
+      // asked of Meta BEFORE anything is saved
+      item.adMapping = await this.verifiedAdMapping(organizationId, input.adMapping!, userId);
+      item.publishingType = input.publishingType;
+      if (input.publishingType === 'PAID_AD' && ['PENDING_APPROVAL', 'APPROVED'].includes(item.approvalStatus)) {
+        // a Reel that is no longer going to be posted organically must not stay queued for posting
+        dropReelApproval(item);
+        await supersedePendingApprovals(item.organizationId, item._id, 'This item was changed to Paid Ad only, so it is not published organically.');
+      }
+    }
+    item.version += 1;
+    await item.save();
+    return PlanItem.findById(item._id);
+  }
+
+  /** A team member of THIS organization who is still active; anyone else is refused */
+  private async resolveAgent(orgId: Types.ObjectId, userId: string) {
+    const member = Types.ObjectId.isValid(userId) ? await Membership.findOne({ organizationId: orgId, userId, status: 'ACTIVE' }) : null;
+    const user = member ? await User.findById(userId).select('fullName email') : null;
+    if (!user) throw new AppError(422, 'AGENT_NOT_FOUND', 'That team member is not active in this organization.');
+    return { userId: user._id as Types.ObjectId, name: (user.fullName || user.email).slice(0, 160) };
+  }
+
   /** "Schedule to Facebook": an existing generated video becomes a calendar item (still needs approval) */
-  async scheduleFromVideo(organizationId: string, input: ScheduleReelInput) {
+  async scheduleFromVideo(organizationId: string, input: ScheduleReelInput, userId?: string) {
+    // One at a time per organization: two identical requests sent together (a double click) must not both pass the
+    // "already planned" check before either has been saved
+    return withOrgLock(organizationId, () => this.scheduleFromVideoUnlocked(organizationId, input, userId));
+  }
+
+  private async scheduleFromVideoUnlocked(organizationId: string, input: ScheduleReelInput, userId?: string) {
     const orgId = new Types.ObjectId(organizationId);
     const project = Types.ObjectId.isValid(input.projectId) ? await Project.findOne({ _id: input.projectId, organizationId: orgId }) : null;
     if (!project) throw AppError.notFound('Project not found');
     const media = await reelPublishingService.resolveOwnedMedia(organizationId, input.mediaId);
-    await this.currentPageId(organizationId); // fail early, before anything is created
+    const pageForNew = await this.currentPageId(organizationId); // fail early, before anything is created
+    await assertReelNotDoubleBooked(orgId, { mediaId: media.mediaId, pageId: pageForNew, scheduledAt: zonedDateTimeToUtc(dayFromInput(input.scheduledDate), input.scheduledTime, input.timezone) });
+    const assignedTo = input.assignedAgentId ? await this.resolveAgent(orgId, input.assignedAgentId) : undefined;
+    // the ad link is checked with Meta before anything is created
+    const adMapping = input.adMapping && input.publishingType && input.publishingType !== 'ORGANIC' ? await this.verifiedAdMapping(organizationId, input.adMapping, userId) : undefined;
 
     const day = dayFromInput(input.scheduledDate);
     const plan = await findOrCreateMonthlyPlan(orgId, project._id as Types.ObjectId, day);
@@ -216,7 +340,18 @@ class PlanReelService {
       scheduledAt: zonedDateTimeToUtc(day, input.scheduledTime, input.timezone),
       timezone: input.timezone,
       topic: title,
-      creativeBrief: 'Existing generated video scheduled for Facebook.',
+      creativeBrief: input.creativeBrief || 'Existing generated video scheduled for Facebook.',
+      ...(input.copySnippet ? { copySnippet: input.copySnippet } : {}),
+      ...(input.ctaText ? { ctaText: input.ctaText } : {}),
+      ...(input.landingUrl ? { landingUrl: input.landingUrl } : {}),
+      ...(input.companyName ? { companyName: input.companyName } : {}),
+      ...(input.campaignName ? { campaignName: input.campaignName } : {}),
+      ...(input.budget != null ? { budget: input.budget } : {}),
+      ...(input.durationDays != null ? { durationDays: input.durationDays } : {}),
+      ...(input.headline ? { headline: input.headline } : {}),
+      ...(assignedTo ? { assignedTo } : {}),
+      ...(input.publishingType ? { publishingType: input.publishingType } : {}),
+      ...(adMapping ? { adMapping } : {}),
       approvalStatus: 'DRAFT',
       publishStatus: 'UNSCHEDULED',
       version: 1,
@@ -240,6 +375,9 @@ class PlanReelService {
     const item = await this.load(organizationId, itemId);
     if (!hasReel(item) || !item.reel?.caption || !item.reel.pageId) throw new AppError(422, 'REEL_INCOMPLETE', 'Choose a video and write a caption first.');
     assertNotLocked(item, 'approval');
+    if (item.publishingType === 'PAID_AD') {
+      throw new AppError(409, 'PAID_ONLY_NOT_PUBLISHABLE', 'This Reel is set to Paid Ad only, so it is not published on the Page. Paid delivery is not available from the calendar yet. Change it to Organic or Organic + Paid to publish it.');
+    }
     if (item.publishStatus === 'CANCELLED') throw new AppError(409, 'ITEM_CANCELLED', 'This item was cancelled.');
 
     const pageId = await this.currentPageId(organizationId);

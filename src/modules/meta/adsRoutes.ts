@@ -3,6 +3,7 @@ import { authorize } from '../../middleware/authorize.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { sendSuccess } from '../../utils/response.js';
 import { adAccountService } from '../publishing/adAccountService.js';
+import { adBrowseService } from '../publishing/adBrowseService.js';
 
 // mounted under /meta/ads, after the login and organization checks of the meta router
 export const adsRouter = Router();
@@ -44,4 +45,21 @@ adsRouter.post(
   '/disconnect',
   authorize('social:connect'),
   asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.disconnect(org(req))))
+);
+
+// Read-only lists of what already exists in the connected ad account. They create and change nothing.
+adsRouter.get(
+  '/campaigns',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adBrowseService.campaigns(org(req))))
+);
+adsRouter.get(
+  '/adsets',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adBrowseService.adSets(org(req), req.query.campaignId)))
+);
+adsRouter.get(
+  '/ads',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adBrowseService.ads(org(req), req.query.adSetId)))
 );

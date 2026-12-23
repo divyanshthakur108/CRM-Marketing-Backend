@@ -97,6 +97,7 @@ describe('Step 4.1: failed Reel recovery, project facts, optional separate appro
     it('only failed items, future times, own client, and permitted roles', async () => {
       const ok = await schedule();
       expect((await recover(editor, ok._id)).status).toBe(409);
+      await PlanItem.deleteMany({}); // one video can be planned only once
       const id = await failedItem();
       expect((await recover(editor, id, { scheduledDate: day(-1), scheduledTime: '10:00' })).status).toBe(422);
       expect((await recover(editor, id, { scheduledDate: 'soon' })).status).toBe(400);

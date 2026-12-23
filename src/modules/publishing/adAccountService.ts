@@ -12,9 +12,9 @@ import { IMetaAdsConnection } from '../../models/MetaAdsConnection.js';
 import { signOAuthState, verifyOAuthState } from '../meta/oauthState.js';
 import { assertSafeToStoreRealTokens } from '../meta/tokenSafety.js';
 
-const live = () => env.META_ADAPTER === 'meta';
+export const live = () => env.META_ADAPTER === 'meta';
 const enabled = () => /^(1|true|on)$/i.test(process.env.META_ADS_ENABLED || '');
-const allowedAccounts = () =>
+export const allowedAccounts = () =>
   (process.env.META_ADS_ALLOWED_ACCOUNT_IDS || '')
     .split(',')
     .map((s) => s.trim())
@@ -26,7 +26,7 @@ export const adsRedirectUri = () =>
   process.env.META_ADS_REDIRECT_URI ||
   (process.env.META_REDIRECT_URI || 'http://localhost:5173/connections/callback').replace(/\/callback$/, '/ads-callback');
 
-function assertAdsLoginAllowed() {
+export function assertAdsLoginAllowed() {
   if (!live()) return;
   if (!enabled()) throw new AppError(403, 'META_ADS_DISABLED', 'Real Meta ads are switched off on this server (META_ADS_ENABLED is not true)');
   if (!allowedAccounts().length) {
@@ -47,7 +47,7 @@ async function claim(organizationId: string, account: { id: string; name: string
 }
 
 /** A Meta error turned into one clear sentence that keeps Meta's own message and error code, with no token in it */
-function metaFailure(status: number, code: string, prefix: string, err: unknown, token?: string): AppError {
+export function metaFailure(status: number, code: string, prefix: string, err: unknown, token?: string): AppError {
   const metaCode = err instanceof MetaAdsError ? err.metaCode : undefined;
   const metaSubcode = err instanceof MetaAdsError ? err.metaSubcode : undefined;
   const raw = err instanceof Error ? err.message : 'unknown error';

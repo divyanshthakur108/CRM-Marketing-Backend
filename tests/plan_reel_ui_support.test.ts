@@ -88,7 +88,8 @@ describe('Calendar and Approvals support for Reels (simulated Facebook, nothing 
       expect(await Plan.countDocuments({ organizationId: orgA })).toBe(1);
       expect((await Plan.findOne({ organizationId: orgA }))!.itemsCount).toBe(1);
       // a second video in the same month reuses the plan
-      expect((await schedule(editor, body())).status).toBe(201);
+      const second = await CreativeLabResult.create({ projectId: (await CreativeLabProject.findOne({ organizationId: orgA }))!._id, title: 'tour-a2', key: `org_${orgA}/creative-lab/results/tour-a2.mp4`, url: '/x', filename: 'a2.mp4', sizeBytes: 9, sha256: 'tour-a2' });
+      expect((await schedule(editor, body({ mediaId: String(second._id), scheduledTime: '19:00' }))).status).toBe(201);
       expect(await Plan.countDocuments({ organizationId: orgA })).toBe(1);
     });
     it('refuses another client\'s video or project, a viewer, a bad date/time/zone, and a missing Page', async () => {

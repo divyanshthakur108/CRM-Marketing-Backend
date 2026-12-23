@@ -14,6 +14,9 @@ import {
   IMetaAdsTokenInfo,
   IMetaAdAccountLookup,
   IMetaDiscoveredAdAccount,
+  IMetaAdCampaignInfo,
+  IMetaAdSetInfo,
+  IMetaAdInfo,
   IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
@@ -48,6 +51,7 @@ export class MockMetaAdapter implements IMetaAdapter {
     };
     this.simulateFailureOnStep = null;
     this.resetAds();
+    this.browseCalls = [];
     this.photoPosts = [];
     this.simulatePhotoFailure = null;
   }
@@ -170,7 +174,10 @@ export class MockMetaAdapter implements IMetaAdapter {
     refused: Array<{ id: string; code?: number; message: string }>;
     /** What /me/adaccounts returns; null means the connected accounts, all active */
     discovered: IMetaDiscoveredAdAccount[] | null;
-    failAt: 'exchange' | 'inspect' | 'lookup' | 'discover' | null;
+    failAt: 'exchange' | 'inspect' | 'lookup' | 'discover' | 'browse' | null;
+    campaigns: IMetaAdCampaignInfo[];
+    adSets: IMetaAdSetInfo[];
+    adList: IMetaAdInfo[];
     failMessage: string;
     failCode: number | undefined;
     failNetwork: boolean;
@@ -187,7 +194,11 @@ export class MockMetaAdapter implements IMetaAdapter {
       accounts: [{ id: 'act_mock_9001', name: 'Simulated ad account', currency: 'INR' }],
       refused: [] as Array<{ id: string; code?: number; message: string }>,
       discovered: null as IMetaDiscoveredAdAccount[] | null,
-      failAt: null as 'exchange' | 'inspect' | 'lookup' | 'discover' | null,
+      /** What the simulated ad account already contains. Empty unless a test fills it: nothing is invented. */
+      campaigns: [] as IMetaAdCampaignInfo[],
+      adSets: [] as IMetaAdSetInfo[],
+      adList: [] as IMetaAdInfo[],
+      failAt: null as 'exchange' | 'inspect' | 'lookup' | 'discover' | 'browse' | null,
       failMessage: 'Simulated Meta ads error',
       failCode: 190 as number | undefined,
       failNetwork: false,
@@ -199,7 +210,7 @@ export class MockMetaAdapter implements IMetaAdapter {
     this.inspectAdsCalls = 0;
   }
 
-  private maybeFail(step: 'exchange' | 'inspect' | 'lookup' | 'discover'): void {
+  private maybeFail(step: 'exchange' | 'inspect' | 'lookup' | 'discover' | 'browse'): void {
     if (this.ads.failAt !== step) return;
     if (this.ads.failNetwork) throw new Error('Simulated network failure');
     throw new MetaAdsError(this.ads.failMessage, this.ads.failCode);
@@ -237,6 +248,27 @@ export class MockMetaAdapter implements IMetaAdapter {
       this.ads.discovered ??
       this.ads.accounts.map((a) => ({ ...a, accountStatus: 1, accountStatusLabel: adAccountStatusLabel(1) }))
     ).map((a) => ({ ...a }));
+  }
+
+  /** The simulated browse reads made, so tests can prove nothing else was touched */
+  browseCalls: string[] = [];
+
+  async listAdCampaigns(_token: string, adAccountId: string): Promise<IMetaAdCampaignInfo[]> {
+    this.browseCalls.push(`campaigns:${adAccountId}`);
+    this.maybeFail('browse');
+    return this.ads.campaigns.map((c) => ({ ...c }));
+  }
+
+  async listAdSets(_token: string, campaignId: string): Promise<IMetaAdSetInfo[]> {
+    this.browseCalls.push(`adsets:${campaignId}`);
+    this.maybeFail('browse');
+    return this.ads.adSets.filter((a) => a.campaignId === campaignId).map((a) => ({ ...a }));
+  }
+
+  async listAds(_token: string, adSetId: string): Promise<IMetaAdInfo[]> {
+    this.browseCalls.push(`ads:${adSetId}`);
+    this.maybeFail('browse');
+    return this.ads.adList.filter((a) => a.adSetId === adSetId).map((a) => ({ ...a }));
   }
 
   async lookupAdAccounts(): Promise<IMetaAdAccountLookup> {

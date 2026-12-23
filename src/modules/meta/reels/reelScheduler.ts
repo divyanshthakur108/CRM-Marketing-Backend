@@ -205,6 +205,8 @@ export class ReelScheduler {
   private async checkGates(item: IPlanItem, now: Date): Promise<'ok' | 'deferred'> {
     const org = String(item.organizationId);
     const reel = item.reel!;
+    // a Paid Ad only item is never posted on the Page, whatever its approval says
+    if (item.publishingType === 'PAID_AD') throw new Stop('PAID_ONLY_NOT_PUBLISHABLE', 'This Reel is set to Paid Ad only, so it is not published on the Page.', { dropApproval: true });
     // approval fingerprint, immediately before sending
     if (!isReelApproved(item)) {
       throw new Stop('APPROVAL_MISMATCH', 'What was approved (video, caption, Page or time) no longer matches this item. Submit it for approval again.', { dropApproval: true });
@@ -371,7 +373,7 @@ export class ReelScheduler {
   }
 
   private async notify(organizationId: Types.ObjectId, title: string, message: string) {
-    await Notification.create({ organizationId, title, message, category: 'SYSTEM', link: '/calendar' }).catch(() => undefined);
+    await Notification.create({ organizationId, title, message, category: 'SYSTEM', link: '/calendar', metadata: { kind: 'publish_failed' } }).catch(() => undefined);
   }
 }
 

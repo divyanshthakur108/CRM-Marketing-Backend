@@ -90,6 +90,43 @@ export interface IMetaAdParams extends IMetaAdsAuth {
   status: 'PAUSED';
 }
 
+/** Read-only views of what already exists in the ad account. Budgets are in whole currency units. */
+export interface IMetaAdCampaignInfo {
+  id: string;
+  name: string;
+  objective?: string;
+  status?: string;
+  effectiveStatus?: string;
+  dailyBudget?: number;
+  lifetimeBudget?: number;
+  startTime?: string;
+  stopTime?: string;
+}
+export interface IMetaAdSetInfo {
+  id: string;
+  campaignId: string;
+  name: string;
+  status?: string;
+  effectiveStatus?: string;
+  optimizationGoal?: string;
+  billingEvent?: string;
+  dailyBudget?: number;
+  lifetimeBudget?: number;
+  startTime?: string;
+  endTime?: string;
+  placements: { automatic: boolean; platforms: string[]; facebookPositions: string[]; instagramPositions: string[] };
+  audience: { countries: string[]; cities: string[]; ageMin?: number; ageMax?: number; genders: string[]; interests: string[]; customAudiences: number };
+}
+export interface IMetaAdInfo {
+  id: string;
+  adSetId: string;
+  campaignId: string;
+  name: string;
+  status?: string;
+  effectiveStatus?: string;
+  creativeName?: string;
+}
+
 export interface IMetaAdAccount {
   id: string;
   name: string;
@@ -169,6 +206,12 @@ export interface IMetaAdapter {
   /** `allowed` lists the only ad accounts this server may use */
   listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]>;
   /** Every ad account Meta lists for this person (GET /me/adaccounts). Read-only. Throws MetaAdsError on a Meta error. */
+  /** Read-only: existing campaigns of the ad account (creates and changes nothing) */
+  listAdCampaigns(accessToken: string, adAccountId: string): Promise<IMetaAdCampaignInfo[]>;
+  /** Read-only: ad sets of one campaign */
+  listAdSets(accessToken: string, campaignId: string): Promise<IMetaAdSetInfo[]>;
+  /** Read-only: ads of one ad set */
+  listAds(accessToken: string, adSetId: string): Promise<IMetaAdInfo[]>;
   discoverAdAccounts(accessToken: string): Promise<IMetaDiscoveredAdAccount[]>;
   /** Like listAdAccounts, but says why Meta refused an account instead of leaving it out silently */
   lookupAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccountLookup>;

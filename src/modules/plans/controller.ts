@@ -9,6 +9,7 @@ import {
   requestChangesSchema,
   planItemReelSchema,
   scheduleReelSchema,
+  setAdMappingSchema,
   recoverReelSchema,
 } from './validation.js';
 import { planReelService } from './reelPlanning.js';
@@ -175,11 +176,19 @@ export class PlanController {
     res.status(200).json({ success: true, data: item });
   }
 
+  async setAdMapping(req: Request, res: Response): Promise<void> {
+    const orgId = this.getOrgId(req);
+    if (!orgId) throw AppError.unauthorized('Organization context required');
+    const validated = setAdMappingSchema.parse(req.body);
+    const item = await planReelService.setAdMapping(orgId, req.params.id, validated, req.user?.userId);
+    res.status(200).json({ success: true, data: item, meta: { message: 'Ad link saved. Nothing was created, switched on or spent.' } });
+  }
+
   async scheduleReel(req: Request, res: Response): Promise<void> {
     const orgId = this.getOrgId(req);
     if (!orgId) throw AppError.unauthorized('Organization context required');
     const validated = scheduleReelSchema.parse(req.body);
-    const item = await planReelService.scheduleFromVideo(orgId, validated);
+    const item = await planReelService.scheduleFromVideo(orgId, validated, req.user?.userId);
     await recordReelStep(orgId, item!._id, 'created', req.user?.userId, { onlyIfMissing: true });
     await recordReelStep(orgId, item!._id, 'scheduled', req.user?.userId);
     res.status(201).json({ success: true, data: item, meta: { message: 'Added to the calendar' } });

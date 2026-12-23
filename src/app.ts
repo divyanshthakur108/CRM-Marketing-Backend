@@ -16,6 +16,7 @@ import aiRouter from './modules/ai/routes.js';
 import projectsRouter from './modules/projects/routes.js';
 import mediaRouter from './modules/media/routes.js';
 import brandRouter from './modules/brand/routes.js';
+import calendarSettingsRouter from './modules/calendarSettings/routes.js';
 import audienceRouter from './modules/audience/routes.js';
 import { budgetRouter } from './modules/budget/routes.js';
 import { plansRouter, planItemsRouter } from './modules/plans/routes.js';
@@ -150,6 +151,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/admin/ads', adSpendAdminRouter);
   app.use('/api/v1/onboarding', onboardingRouter);
   app.use('/api/v1/notifications', notificationsRouter);
+  app.use('/api/v1/calendar-settings', calendarSettingsRouter);
   app.use('/api/v1/team', teamRouter);
   app.use('/api/v1/follow-ups', followUpsRouter);
   app.use('/api/v1/webhooks', webhooksRouter);

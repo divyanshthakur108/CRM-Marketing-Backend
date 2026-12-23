@@ -15,6 +15,9 @@ import {
   IMetaAdsTokenInfo,
   IMetaAdAccountLookup,
   IMetaDiscoveredAdAccount,
+  IMetaAdCampaignInfo,
+  IMetaAdSetInfo,
+  IMetaAdInfo,
   IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
@@ -489,6 +492,104 @@ export class RealMetaAdapter implements IMetaAdapter {
   }
 
   /** GET /me/adaccounts: a read-only list of every ad account this person can reach. Follows Meta's paging, up to 500 accounts. */
+  /** Reads every page of an edge (up to 1,000 objects); only reads, so it can not change or spend anything */
+  private async readAll<T>(path: string, accessToken: string, fields: string): Promise<T[]> {
+    type Page = { data?: T[]; paging?: { cursors?: { after?: string }; next?: string } };
+    const out: T[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const body = await this.adsGet<Page>(path, accessToken, { fields, limit: '100', ...(after ? { after } : {}) });
+      out.push(...(body.data ?? []));
+      after = body.paging?.next ? body.paging.cursors?.after : undefined;
+      if (!after) break;
+    }
+    return out;
+  }
+
+  /** Meta sends budgets as text in the smallest currency unit (paise, cents) */
+  private major(v: unknown): number | undefined {
+    const n = typeof v === 'string' || typeof v === 'number' ? Number(v) : NaN;
+    return Number.isFinite(n) && n > 0 ? n / 100 : undefined;
+  }
+
+  async listAdCampaigns(accessToken: string, adAccountId: string): Promise<IMetaAdCampaignInfo[]> {
+    const rows = await this.readAll<Record<string, string | undefined>>(`${adAccountId}/campaigns`, accessToken, 'name,objective,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time');
+    return rows.filter((c) => c.id).map((c) => ({
+      id: c.id as string,
+      name: c.name || (c.id as string),
+      objective: c.objective,
+      status: c.status,
+      effectiveStatus: c.effective_status,
+      dailyBudget: this.major(c.daily_budget),
+      lifetimeBudget: this.major(c.lifetime_budget),
+      startTime: c.start_time,
+      stopTime: c.stop_time,
+    }));
+  }
+
+  async listAdSets(accessToken: string, campaignId: string): Promise<IMetaAdSetInfo[]> {
+    type Targeting = {
+      geo_locations?: { countries?: string[]; cities?: Array<{ name?: string }> };
+      age_min?: number;
+      age_max?: number;
+      genders?: number[];
+      interests?: Array<{ name?: string }>;
+      custom_audiences?: unknown[];
+      publisher_platforms?: string[];
+      facebook_positions?: string[];
+      instagram_positions?: string[];
+    };
+    const rows = await this.readAll<Record<string, unknown> & { id?: string; targeting?: Targeting }>(
+      `${campaignId}/adsets`,
+      accessToken,
+      'name,campaign_id,status,effective_status,optimization_goal,billing_event,daily_budget,lifetime_budget,start_time,end_time,targeting'
+    );
+    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    return rows.filter((a) => a.id).map((a) => {
+      const t = a.targeting ?? {};
+      const platforms = t.publisher_platforms ?? [];
+      const gender = (g: number) => (g === 1 ? 'Men' : g === 2 ? 'Women' : 'All');
+      return {
+        id: a.id as string,
+        campaignId: text(a.campaign_id) || campaignId,
+        name: text(a.name) || (a.id as string),
+        status: text(a.status),
+        effectiveStatus: text(a.effective_status),
+        optimizationGoal: text(a.optimization_goal),
+        billingEvent: text(a.billing_event),
+        dailyBudget: this.major(a.daily_budget),
+        lifetimeBudget: this.major(a.lifetime_budget),
+        startTime: text(a.start_time),
+        endTime: text(a.end_time),
+        // with no platforms listed Meta chooses placements itself ("Advantage+ placements")
+        placements: { automatic: platforms.length === 0, platforms, facebookPositions: t.facebook_positions ?? [], instagramPositions: t.instagram_positions ?? [] },
+        audience: {
+          countries: t.geo_locations?.countries ?? [],
+          cities: (t.geo_locations?.cities ?? []).map((c) => c.name || '').filter(Boolean),
+          ageMin: t.age_min,
+          ageMax: t.age_max,
+          genders: (t.genders ?? []).map(gender),
+          interests: (t.interests ?? []).map((i) => i.name || '').filter(Boolean),
+          customAudiences: t.custom_audiences?.length ?? 0,
+        },
+      };
+    });
+  }
+
+  async listAds(accessToken: string, adSetId: string): Promise<IMetaAdInfo[]> {
+    const rows = await this.readAll<Record<string, unknown> & { id?: string; creative?: { name?: string } }>(`${adSetId}/ads`, accessToken, 'name,status,effective_status,adset_id,campaign_id,creative{name}');
+    const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    return rows.filter((a) => a.id).map((a) => ({
+      id: a.id as string,
+      adSetId: text(a.adset_id) || adSetId,
+      campaignId: text(a.campaign_id) || '',
+      name: text(a.name) || (a.id as string),
+      status: text(a.status),
+      effectiveStatus: text(a.effective_status),
+      creativeName: a.creative?.name,
+    }));
+  }
+
   async discoverAdAccounts(accessToken: string): Promise<IMetaDiscoveredAdAccount[]> {
     type Page = {
       data?: Array<{ id?: string; account_id?: string; name?: string; currency?: string; account_status?: number }>;

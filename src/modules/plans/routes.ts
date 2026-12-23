@@ -95,6 +95,12 @@ planItemsRouter.delete(
   asyncHandler((req: Request, res: Response) => planController.clearPlanItemReel(req, res))
 );
 
+planItemsRouter.put(
+  '/:id/ad-mapping',
+  authorize('plans:update'),
+  asyncHandler((req: Request, res: Response) => planController.setAdMapping(req, res))
+);
+
 planItemsRouter.post(
   '/:id/reel/request-approval',
   authorize('plans:update'),

@@ -124,6 +124,33 @@ export interface IPlanItem extends Document {
   previewUrl?: string;
   targetAudience?: string;
   ctaText?: string;
+  /** Where the item should send people (planning note only: not part of what is approved or sent to Meta) */
+  landingUrl?: string;
+  /** Planning notes typed on the Calendar. Saved on the item only: never sent to Meta, never spent, not part of what an approver signs off. */
+  companyName?: string;
+  campaignName?: string;
+  /** Planned amount in the account currency. A note: it does not create, fund or change any ad. */
+  budget?: number;
+  /** How many days the campaign is planned to run */
+  durationDays?: number;
+  /** Headline of the post copy. (Primary text is `copySnippet` and description is `creativeBrief`, which already existed.) */
+  headline?: string;
+  /** How the item is delivered. Unset or ORGANIC = a normal Page post. PAID_AD = delivered only as an existing ad. */
+  publishingType?: 'ORGANIC' | 'PAID_AD' | 'ORGANIC_AND_PAID';
+  /** The existing Meta ad this item is linked to. A link only: it creates, changes and activates nothing. */
+  adMapping?: {
+    adAccountId: string;
+    campaignId: string;
+    adSetId: string;
+    adId: string;
+    objective?: string;
+    /** What Meta said when the link was saved (names, status, budget, placements, audience) */
+    snapshot: Record<string, unknown>;
+    linkedAt: Date;
+    linkedBy?: Types.ObjectId;
+  };
+  /** The team member looking after this item (planning note only) */
+  assignedTo?: { userId: Types.ObjectId; name: string };
   /** Last day of a planned ad run (YYYY-MM-DD, in the item's time zone). Planning only: it creates no campaign. */
   endDate?: string;
   /** What kind of OTHER_ACTIVITY this is, in the person's own words */
@@ -243,6 +270,33 @@ const planItemSchema = new Schema<IPlanItem>(
     ctaText: {
       type: String,
       default: '',
+    },
+    landingUrl: { type: String, maxlength: 500 },
+    companyName: { type: String, maxlength: 120 },
+    campaignName: { type: String, maxlength: 120 },
+    budget: { type: Number, min: 0, max: 100_000_000 },
+    durationDays: { type: Number, min: 1, max: 365 },
+    headline: { type: String, maxlength: 120 },
+    publishingType: { type: String, enum: ['ORGANIC', 'PAID_AD', 'ORGANIC_AND_PAID'] },
+    adMapping: {
+      type: new Schema(
+        {
+          adAccountId: { type: String, required: true },
+          campaignId: { type: String, required: true },
+          adSetId: { type: String, required: true },
+          adId: { type: String, required: true },
+          objective: { type: String },
+          snapshot: { type: Schema.Types.Mixed, required: true },
+          linkedAt: { type: Date, required: true },
+          linkedBy: { type: Schema.Types.ObjectId },
+        },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    assignedTo: {
+      type: new Schema({ userId: { type: Schema.Types.ObjectId, ref: 'User', required: true }, name: { type: String, maxlength: 160 } }, { _id: false }),
+      default: undefined,
     },
     endDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
     activityType: { type: String, maxlength: 80 },

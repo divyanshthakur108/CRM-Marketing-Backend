@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Notification } from '../../models/Notification.js';
 import { sendSuccess } from '../../utils/response.js';
 import { AppError } from '../../utils/AppError.js';
+import { calendarSettingsService } from '../calendarSettings/service.js';
 
 export class NotificationsController {
   public getNotifications = async (req: Request, res: Response): Promise<void> => {
@@ -10,7 +11,9 @@ export class NotificationsController {
       throw AppError.unauthorized('Organization context required');
     }
 
-    const docs = await Notification.find({ organizationId })
+    // a person can switch off publishing notices in Calendar settings; other notifications are never hidden
+    const hidden = await calendarSettingsService.hiddenNotificationKinds(String(organizationId), req.user?.userId);
+    const docs = await Notification.find({ organizationId, ...(hidden.length ? { 'metadata.kind': { $nin: hidden } } : {}) })
       .sort({ createdAt: -1 })
       .limit(50);
 
