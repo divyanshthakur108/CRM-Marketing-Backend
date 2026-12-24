@@ -21,12 +21,15 @@ import {
   IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
+  IMetaLinkedInstagram,
+  IMetaAdAccountSummary,
 } from './meta.adapter.interface.js';
 import { logger } from '../../../config/logger.js';
 import { assertOrganicPublishAllowed } from '../organicGate.js';
 import { assertPublicMediaLink } from '../feed/localLink.js';
 import { MetaPhotoError } from '../feed/feedErrors.js';
 import { MetaAdsError } from './metaAdsError.js';
+import { MetaGraphReadError } from './graphReadError.js';
 import { adAccountStatusLabel } from '../adAccountStatus.js';
 
 interface MetaApiError {
@@ -84,6 +87,10 @@ interface MetaEntityResponse {
  * For development, simulation, and CI testing without approved Meta credentials,
  * use MockMetaAdapter (META_ADAPTER=mock).
  */
+/** Meta's money fields are in the currency's smallest unit. Currencies with no decimals are not divided. (Assumption from Meta's currency table.) */
+const ZERO_DECIMAL = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK', 'PYG', 'UGX', 'XAF', 'XOF', 'XPF']);
+export const minorUnitDivisor = (currency?: string): number => (currency && ZERO_DECIMAL.has(currency.toUpperCase()) ? 1 : 100);
+
 export class RealMetaAdapter implements IMetaAdapter {
   private apiVersion = process.env.META_GRAPH_VERSION || 'v27.0';
   private baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
@@ -116,15 +123,28 @@ export class RealMetaAdapter implements IMetaAdapter {
     const res = await fetch(`${this.baseUrl.replace(/\/v[\d.]+$/, '')}/debug_token?${new URLSearchParams({ input_token: token }).toString()}`, {
       headers: { Authorization: `Bearer ${appId}|${appSecret}` },
     });
-    const body = (await res.json()) as { data?: { is_valid?: boolean; expires_at?: number; scopes?: string[] }; error?: MetaApiError };
+    const body = (await res.json()) as { data?: { is_valid?: boolean; expires_at?: number; scopes?: string[]; profile_id?: string }; error?: MetaApiError };
     if (!res.ok || body.error || !body.data) throw new Error(body.error?.message || 'Facebook could not check the token');
     const exp = body.data.expires_at;
     return {
+      profileId: body.data.profile_id ? String(body.data.profile_id) : undefined,
       isValid: Boolean(body.data.is_valid),
       // Meta's reference does not say what 0 means; treat it as "no expiry date reported"
       expiresAt: typeof exp === 'number' && exp > 0 ? new Date(exp * 1000) : undefined,
       scopes: body.data.scopes ?? [],
     };
+  }
+
+  /** GET /{page-id}?fields=instagram_business_account{id,username}. Read-only; the token goes in a header, never in the address. */
+  async getLinkedInstagram(pageId: string, pageAccessToken: string): Promise<IMetaLinkedInstagram | null> {
+    if (!/^\d{5,25}$/.test(pageId)) throw new MetaGraphReadError('The Page id is not a valid Facebook Page id');
+    const query = new URLSearchParams({ fields: 'instagram_business_account{id,username}', ...this.proof(pageAccessToken) });
+    const res = await fetch(`${this.baseUrl}/${pageId}?${query.toString()}`, { headers: { Authorization: `Bearer ${pageAccessToken}` } });
+    const body = (await res.json()) as { instagram_business_account?: { id?: string; username?: string }; error?: MetaApiError };
+    if (!res.ok || body.error) throw new MetaGraphReadError(body.error?.message || `Facebook answered ${res.status}`, body.error?.code, body.error?.error_subcode);
+    const ig = body.instagram_business_account;
+    if (!ig?.id) return null;
+    return { id: String(ig.id), username: String(ig.username || '') };
   }
 
   async exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult> {
@@ -588,6 +608,61 @@ export class RealMetaAdapter implements IMetaAdapter {
       effectiveStatus: text(a.effective_status),
       creativeName: a.creative?.name,
     }));
+  }
+
+  /**
+   * GET /act_{id}?fields=name,account_id,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,spend_cap,amount_spent
+   * Assumptions from Meta's AdAccount reference (not verified against a live account): spend_cap and amount_spent are strings in
+   * the currency's minor unit (paise, cents); spend_cap "0" means no cap is set. If Meta refuses the full field list, the basic
+   * fields are read instead and the rest are reported as unavailable, with Meta's own error.
+   */
+  async getAdAccountSummary(accessToken: string, adAccountId: string): Promise<IMetaAdAccountSummary> {
+    if (!/^act_\d{5,25}$/.test(adAccountId)) throw new MetaAdsError('The ad account id is not a valid Meta ad account id');
+    type Raw = {
+      name?: string; account_id?: string; currency?: string; timezone_name?: string; timezone_offset_hours_utc?: number;
+      account_status?: number; disable_reason?: number; spend_cap?: string | number; amount_spent?: string | number;
+    };
+    const FULL = 'name,account_id,currency,timezone_name,timezone_offset_hours_utc,account_status,disable_reason,spend_cap,amount_spent';
+    const BASIC = 'name,account_id,currency,account_status';
+    let raw: Raw;
+    let partial: IMetaAdAccountSummary['partial'];
+    try {
+      raw = await this.adsGet<Raw>(adAccountId, accessToken, { fields: FULL });
+    } catch (err) {
+      if (!(err instanceof MetaAdsError)) throw err;
+      // Meta refused the full list: read the basic fields so the person still sees the account, and say why the rest is missing
+      partial = { code: err.metaCode, message: err.message.split(accessToken).join('[token]').replace(/EA[A-Za-z0-9]{20,}/g, '[token]').slice(0, 300) };
+      raw = await this.adsGet<Raw>(adAccountId, accessToken, { fields: BASIC });
+    }
+    const divisor = minorUnitDivisor(raw.currency);
+    const money = (v: unknown): number | undefined => {
+      if (v === undefined || v === null || v === '') return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.round((n / divisor) * 100) / 100 : undefined;
+    };
+    const cap = money(raw.spend_cap);
+    const tz = typeof raw.timezone_offset_hours_utc === 'number' ? raw.timezone_offset_hours_utc : undefined;
+    const summary: IMetaAdAccountSummary = {
+      id: adAccountId,
+      name: raw.name || undefined,
+      currency: raw.currency || undefined,
+      timezoneName: raw.timezone_name || undefined,
+      timezoneOffsetHoursUtc: tz,
+      accountStatus: typeof raw.account_status === 'number' ? raw.account_status : undefined,
+      accountStatusLabel: adAccountStatusLabel(typeof raw.account_status === 'number' ? raw.account_status : undefined),
+      disableReason: typeof raw.disable_reason === 'number' ? raw.disable_reason : undefined,
+      // Meta reports "0" when there is no cap
+      spendCap: cap === undefined ? undefined : cap === 0 ? null : cap,
+      amountSpent: money(raw.amount_spent),
+      unavailable: [],
+      partial,
+    };
+    const asked: Array<[keyof IMetaAdAccountSummary, unknown]> = [
+      ['name', summary.name], ['currency', summary.currency], ['timezoneName', summary.timezoneName],
+      ['accountStatus', summary.accountStatus], ['spendCap', summary.spendCap], ['amountSpent', summary.amountSpent],
+    ];
+    summary.unavailable = asked.filter(([, v]) => v === undefined).map(([k]) => String(k));
+    return summary;
   }
 
   async discoverAdAccounts(accessToken: string): Promise<IMetaDiscoveredAdAccount[]> {

@@ -20,6 +20,7 @@ import calendarSettingsRouter from './modules/calendarSettings/routes.js';
 import audienceRouter from './modules/audience/routes.js';
 import { budgetRouter } from './modules/budget/routes.js';
 import { plansRouter, planItemsRouter } from './modules/plans/routes.js';
+import { plannerRouter } from './modules/planner/routes.js';
 import { approvalsRouter } from './modules/approvals/routes.js';
 import { metaRouter } from './modules/meta/routes.js';
 import { publishingRouter } from './modules/publishing/routes.js';
@@ -134,6 +135,7 @@ export const createApp = (): Express => {
   app.use('/api/v1/budgets', budgetRouter);
   app.use('/api/v1/plans', plansRouter);
   app.use('/api/v1/plan-items', planItemsRouter);
+  app.use('/api/v1/planner', plannerRouter);
   app.use('/api/v1/approvals', approvalsRouter);
   app.use('/api/v1/meta', metaRouter);
   // Called by Facebook itself (signed requests), so it sits outside the login-protected meta router

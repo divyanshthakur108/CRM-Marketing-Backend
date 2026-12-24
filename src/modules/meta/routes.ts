@@ -41,6 +41,12 @@ router.get(
 );
 
 router.post(
+  '/check-connection',
+  authorize('social:connect'),
+  asyncHandler((req: Request, res: Response) => metaController.checkConnection(req, res))
+);
+
+router.post(
   '/disconnect',
   authorize('social:connect'),
   asyncHandler((req: Request, res: Response) => metaController.disconnect(req, res))

@@ -4,6 +4,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { sendSuccess } from '../../utils/response.js';
 import { adAccountService } from '../publishing/adAccountService.js';
 import { adBrowseService } from '../publishing/adBrowseService.js';
+import { adSafetyStatusService } from '../publishing/adSafetyStatus.js';
 
 // mounted under /meta/ads, after the login and organization checks of the meta router
 export const adsRouter = Router();
@@ -35,6 +36,17 @@ adsRouter.post(
   '/check',
   authorize('social:connect'),
   asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.check(org(req))))
+);
+// Read-only: the connected ad account's own details (asks Meta) and the safety settings (asks only RealCRM)
+adsRouter.get(
+  '/account-summary',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adAccountService.summary(org(req))))
+);
+adsRouter.get(
+  '/safety-status',
+  authorize('campaigns:read'),
+  asyncHandler(async (req: Request, res: Response) => sendSuccess(res, await adSafetyStatusService.status(org(req), req.user?.userId)))
 );
 adsRouter.post(
   '/select-account',

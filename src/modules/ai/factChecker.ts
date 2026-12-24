@@ -99,10 +99,12 @@ export class FactChecker {
     }
 
     // 2. Price Claims Verification
-    const priceRegex = /(?:₹|Rs\.?|INR)\s*(\d+(?:\.\d+)?)\s*(Cr|Crore|L|Lakh|Lac)?/gi;
+    // "Rs" / "INR" count as currency only as standalone markers (not the letters inside "offers" or "doors"); amounts may use
+    // Indian digit grouping ("75,00,000"); the unit must be a whole word ("lakh", not the "L" in "Lovely").
+    const priceRegex = /(?:₹|(?<![A-Za-z])(?:Rs\.?|INR)(?![A-Za-z]))\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:(Cr|Crore|Crores|L|Lakh|Lakhs|Lac|Lacs)(?![A-Za-z]))?/gi;
     let pMatch: RegExpExecArray | null;
     while ((pMatch = priceRegex.exec(text)) !== null) {
-      const num = parseFloat(pMatch[1]);
+      const num = parseFloat(pMatch[1].replace(/,/g, ''));
       const unit = (pMatch[2] || '').toLowerCase();
       let valueInRupees = num;
 

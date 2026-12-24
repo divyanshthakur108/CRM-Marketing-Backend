@@ -12,6 +12,12 @@ export interface IMetaConnection extends Document {
     accountId: string;
     handle: string;
     connected: boolean;
+    /** What Facebook said when the linked Instagram Business account was last looked up */
+    discovery?: 'linked' | 'not_linked' | 'check_failed';
+    discoveryCheckedAt?: Date;
+    /** Facebook's own error text and code when the lookup was refused (no token in it) */
+    discoveryError?: string;
+    discoveryErrorCode?: number;
   };
   adAccount: {
     accountId: string;
@@ -25,6 +31,10 @@ export interface IMetaConnection extends Document {
   /** What Facebook said the saved Page token is allowed to do, from its last check (see permissionCheck.ts) */
   permissionCheck?: { granted: string[]; missing: string[]; checkedAt: Date };
   tokenExpiresAt?: Date;
+  /** Whether Facebook says the saved token belongs to the saved Page (debug_token profile_id) */
+  pageIdentity?: { status: 'verified' | 'mismatch' | 'unavailable'; checkedAt: Date };
+  /** The result of the last "Check connection" (no token, no ids) */
+  lastHealthCheck?: { state: 'ok' | 'warning' | 'failed'; checkedAt: Date; issues: string[] };
   webhookSecret?: string;
   /**
    * The app-scoped Facebook user ID of the person who connected (ID only: no name, no email).
@@ -59,6 +69,10 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
       accountId: { type: String, default: '' },
       handle: { type: String, default: '' },
       connected: { type: Boolean, default: false },
+      discovery: { type: String, enum: ['linked', 'not_linked', 'check_failed'] },
+      discoveryCheckedAt: { type: Date },
+      discoveryError: { type: String },
+      discoveryErrorCode: { type: Number },
     },
     adAccount: {
       accountId: { type: String, default: '' },
@@ -77,6 +91,14 @@ const metaConnectionSchema = new Schema<IMetaConnection>(
     },
     tokenExpiresAt: {
       type: Date,
+    },
+    pageIdentity: {
+      type: new Schema({ status: { type: String, enum: ['verified', 'mismatch', 'unavailable'] }, checkedAt: Date }, { _id: false }),
+      required: false,
+    },
+    lastHealthCheck: {
+      type: new Schema({ state: { type: String, enum: ['ok', 'warning', 'failed'] }, checkedAt: Date, issues: [String] }, { _id: false }),
+      required: false,
     },
     webhookSecret: {
       type: String,

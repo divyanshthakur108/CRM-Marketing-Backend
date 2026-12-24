@@ -11,6 +11,8 @@ export * from './AudienceBrief.js';
 export * from './Budget.js';
 export * from './Plan.js';
 export * from './PlanItem.js';
+export * from './PlannerDraft.js';
+export * from './PlannerAiUsage.js';
 export * from './Creative.js';
 export * from './Approval.js';
 export * from './Job.js';

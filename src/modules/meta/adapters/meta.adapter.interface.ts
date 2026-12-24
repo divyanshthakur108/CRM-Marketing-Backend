@@ -158,6 +158,30 @@ export interface IMetaAdAccountLookup {
   refused: Array<{ id: string; code?: number; message: string }>;
 }
 
+/**
+ * Read-only summary of ONE ad account (GET /act_{id}?fields=...). Every field except id is optional: Meta may leave one
+ * out, and an account that Meta refuses the full request for is read again with only the basic fields.
+ */
+export interface IMetaAdAccountSummary {
+  id: string;
+  name?: string;
+  currency?: string;
+  timezoneName?: string;
+  timezoneOffsetHoursUtc?: number;
+  /** Meta's numeric account_status (1 = active, 2 = disabled, ...) */
+  accountStatus?: number;
+  accountStatusLabel: string;
+  disableReason?: number;
+  /** In whole currency units. `null` = Meta reports no spend cap (spend_cap 0). `undefined` = Meta did not report it. */
+  spendCap?: number | null;
+  /** Lifetime amount spent, in whole currency units */
+  amountSpent?: number;
+  /** Fields Meta did not return, by our own names */
+  unavailable: string[];
+  /** Set when only the basic fields could be read: Meta's own reason */
+  partial?: { code?: number; message: string };
+}
+
 export interface IMetaInsights {
   spend: number;
   impressions: number;
@@ -186,11 +210,21 @@ export interface IMetaTokenInfo {
   /** Undefined when Facebook reports no expiry date (long-lived Page tokens) */
   expiresAt?: Date;
   scopes: string[];
+  /** The Page (or person) the token belongs to, from debug_token `profile_id`. Undefined when Facebook does not report it. */
+  profileId?: string;
+}
+
+/** The Instagram Business account linked to a Page. `null` means Facebook says none is linked. */
+export interface IMetaLinkedInstagram {
+  id: string;
+  username: string;
 }
 
 export interface IMetaAdapter {
   /** Asks Facebook whether a token is valid and when it expires (Graph debug_token) */
   inspectToken(token: string): Promise<IMetaTokenInfo>;
+  /** Read-only: which Instagram Business account is linked to this Page (null when none). Throws when Facebook refuses. */
+  getLinkedInstagram(pageId: string, pageAccessToken: string): Promise<IMetaLinkedInstagram | null>;
   getAuthorizationUrl(state: string): Promise<string>;
   exchangeCodeForTokens(code: string): Promise<IMetaExchangeResult>;
   publishOrganicPost(params: IMetaPostParams): Promise<IMetaPostResult>;
@@ -205,6 +239,8 @@ export interface IMetaAdapter {
   inspectAdsToken(accessToken: string): Promise<IMetaAdsTokenInfo>;
   /** `allowed` lists the only ad accounts this server may use */
   listAdAccounts(accessToken: string, allowed: string[]): Promise<IMetaAdAccount[]>;
+  /** Read-only: name, currency, timezone, status, spend cap and amount spent of one ad account. Writes nothing. */
+  getAdAccountSummary(accessToken: string, adAccountId: string): Promise<IMetaAdAccountSummary>;
   /** Every ad account Meta lists for this person (GET /me/adaccounts). Read-only. Throws MetaAdsError on a Meta error. */
   /** Read-only: existing campaigns of the ad account (creates and changes nothing) */
   listAdCampaigns(accessToken: string, adAccountId: string): Promise<IMetaAdCampaignInfo[]>;

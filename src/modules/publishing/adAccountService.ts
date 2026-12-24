@@ -161,6 +161,20 @@ export const adAccountService = {
     return this.status(organizationId);
   },
 
+  /**
+   * Read-only account summary (name, id, currency, timezone, status, spend cap, amount spent) straight from Meta, using the saved
+   * ads login. Nothing is saved or changed. It uses the same checks as every other ads call (allowed account, no reconnect flag).
+   */
+  async summary(organizationId: string) {
+    assertAdsLoginAllowed();
+    const { accessToken, adAccountId } = await this.access(organizationId);
+    try {
+      return { summary: await getMetaAdapter().getAdAccountSummary(accessToken, adAccountId), fetchedAt: new Date() };
+    } catch (err) {
+      throw metaFailure(502, 'META_ADS_ACCOUNT_FAILED', 'Meta could not give the ad account details', err, accessToken);
+    }
+  },
+
   async connectUrl(organizationId: string) {
     assertAdsLoginAllowed();
     const state = signOAuthState(stateKey(organizationId));

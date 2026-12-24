@@ -67,6 +67,16 @@ export class MetaController {
     return sendSuccess(res, status, 200, { message: 'Meta connection status retrieved' });
   }
 
+  /** Asks Facebook (read-only) whether the saved connection is still healthy. Never returns a token. */
+  async checkConnection(req: Request, res: Response) {
+    const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
+    if (!orgId) {
+      throw AppError.badRequest('Organization context is required');
+    }
+    const health = await metaConnectionService.checkConnection(orgId);
+    return sendSuccess(res, health, 200, { message: health.summary });
+  }
+
   async disconnect(req: Request, res: Response) {
     const orgId = req.organizationId || (req.headers['x-organization-id'] as string);
     if (!orgId) {

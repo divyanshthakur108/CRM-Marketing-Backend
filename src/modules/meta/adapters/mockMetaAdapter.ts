@@ -20,6 +20,8 @@ import {
   IMetaInsights,
   IMetaExchangeResult,
   IMetaTokenInfo,
+  IMetaLinkedInstagram,
+  IMetaAdAccountSummary,
 } from './meta.adapter.interface.js';
 import { MetaAdsError } from './metaAdsError.js';
 import { adAccountStatusLabel } from '../adAccountStatus.js';
@@ -66,6 +68,11 @@ export class MockMetaAdapter implements IMetaAdapter {
 
   /** Test hook: how many Pages the simulated login returns (default 1) */
   simulatedPageCount = 1;
+
+  /** Simulated: the same made-up Instagram account every simulated login shows. Nothing goes to Facebook. */
+  async getLinkedInstagram(_pageId: string, _pageAccessToken: string): Promise<IMetaLinkedInstagram | null> {
+    return { id: 'mock_ig_501', username: 'apex_developments' };
+  }
 
   async inspectToken(_token: string): Promise<IMetaTokenInfo> {
     return { isValid: true, scopes: ['pages_show_list', 'pages_manage_posts', 'pages_read_engagement'] };
@@ -240,6 +247,22 @@ export class MockMetaAdapter implements IMetaAdapter {
 
   async listAdAccounts(): Promise<IMetaAdAccount[]> {
     return [...this.ads.accounts];
+  }
+
+  /** Simulated account summary. Nothing goes to Meta. */
+  async getAdAccountSummary(_accessToken: string, adAccountId: string): Promise<IMetaAdAccountSummary> {
+    return {
+      id: adAccountId,
+      name: 'RealCRM Ad Manager',
+      currency: 'INR',
+      timezoneName: 'Asia/Kolkata',
+      timezoneOffsetHoursUtc: 5.5,
+      accountStatus: 1,
+      accountStatusLabel: adAccountStatusLabel(1),
+      spendCap: null,
+      amountSpent: 0,
+      unavailable: [],
+    };
   }
 
   async discoverAdAccounts(): Promise<IMetaDiscoveredAdAccount[]> {
